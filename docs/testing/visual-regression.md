@@ -127,3 +127,22 @@ hand.
 | `profile-remotion-preview.png` | `1ed943d5652e435ea6c7488c8e8a8dc9d965f4455183b5406c25256dc0ace742` |
 | `fonts-installed.png`          | `86da6a4d9a376bbd467415553312f81beabec673da191369e5391d0a9b6b7e43` |
 | `word-captions.png`            | `75603af09427b8b5b624344bd0d43ee4686dbdfe33bbdc1b523e2cf200829a54` |
+
+### Transitions pack (US-403)
+
+The five `transition-*` cases are new, so the first CI run of the pull request failed with "there is no
+reference frame yet" for each, and their production frames became the references. Each case cuts from a
+black clip to a white one and shows the frames before, in and after the middle of the transition, at
+64 × 64. Their gray levels are also checked in `tools/render/golden-frames.mjs`. All other cases passed
+that run and are unchanged.
+
+Artifact `18344807632` (`visual-differences-588a0bbc46b8b5c8f5116e8797d89ca6bf3aea30`) of run
+`52998127528`, 2026-12-31, adopted with `pnpm render:visual:update`.
+
+| Reference                     | SHA-256                                                            |
+| ----------------------------- | ------------------------------------------------------------------ |
+| `transition-crossfade.png`    | `4a91cf9fad9d9938c843d86b42a15518db4b4bb77053fb06ac4b5f8fc980a613` |
+| `transition-dip-black.png`    | `b96d7384e206dc3aaf36d8e0ddd3d32d0ba999b7fed32e2ab56c670f2b19b104` |
+| `transition-dip-white.png`    | `339be45042228219f159019c0a2ce2e9caf3d1a6f7e07c98cd57d79bf0bf63c4` |
+| `transition-slide.png`        | `82f2175c853595eab21515dc7ffbe2097614b900daa4a4abc43009cef1abf3d2` |
+| `transition-zoom-through.png` | `5473c21ef3e36b839731d03ce87ba19136ca03a19dc7eb42ab781630da3a7160` |
