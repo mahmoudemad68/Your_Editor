@@ -66,7 +66,12 @@ export class MediaPreviewResponseDto {
     description: "The validated original of a still picture; unavailable for other kinds.",
   })
   image!: PreviewAssetDto;
-  @ApiProperty({ type: PreviewAssetDto }) proxy!: PreviewAssetDto;
+  @ApiProperty({
+    type: PreviewAssetDto,
+    description:
+      "The picture of a video. For licensed B-roll that a timeline of the Project shows, it is the file of the library itself.",
+  })
+  proxy!: PreviewAssetDto;
   @ApiProperty({ type: PreviewAssetDto }) poster!: PreviewAssetDto;
   @ApiProperty({ type: SpritePreviewDto }) sprite!: SpritePreviewDto;
 }
