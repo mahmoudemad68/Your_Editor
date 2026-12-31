@@ -518,6 +518,25 @@ for (const [language, copy, platform] of [
       });
       if (musicMood) assert.ok(!keys.has(admissions[before]!.idempotencyKey));
     }
+
+    // So is B-roll.
+    const broll = within(group).getByRole<HTMLInputElement>("checkbox", { name: target.broll });
+    assert.deepEqual([broll.checked, broll.required], [false, false]);
+    assert.ok(described(broll).includes(target.brollHelp));
+    const used = new Set(admissions.map(({ idempotencyKey }) => idempotencyKey));
+    for (const checked of [true, false]) {
+      fireEvent.click(broll);
+      assert.equal(broll.checked, checked);
+      const before: number = admissions.length;
+      fireEvent.click(await screen.findByRole("button", { name: copy.retry }));
+      await waitFor(() => assert.equal(admissions.length, before + 1));
+      assert.deepEqual(admissions[before]!.source?.target, {
+        platform: "tiktok",
+        durationUs: "60000000",
+        ...(checked ? { broll: true } : {}),
+      });
+      if (checked) assert.ok(!used.has(admissions[before]!.idempotencyKey));
+    }
   });
 
   test(`${language}: a run above the cap starts its form with the refused values`, async () => {
@@ -596,8 +615,9 @@ for (const [language, copy, platform] of [
       },
     });
     assert.equal(seconds(), null);
-    // Only a short-form run can add music.
+    // Only a short-form run can add music or B-roll.
     assert.equal(within(group).queryByRole("combobox", { name: target.music }), null);
+    assert.equal(within(group).queryByRole("checkbox", { name: target.broll }), null);
     send();
     await waitFor(() => assert.equal(run.paths.length, 1));
     assert.deepEqual(admissions[0]!.source, {
@@ -631,21 +651,23 @@ for (const [language, copy, platform] of [
     assert.match(notice.className, /warning/);
   });
 
-  test(`${language}: QA-414-1 a finished run says that the music is missing`, async () => {
-    for (const [reason, text] of [
-      ["tool_rejected", copy.musicRejected],
-      ["evidence_unavailable", copy.skipReasons.evidence_unavailable],
+  test(`${language}: QA-414-1, US-413 a finished run says that the music or the B-roll is missing`, async () => {
+    for (const [stage, reason, text] of [
+      ["music", "tool_rejected", copy.libraryRejected.music],
+      ["music", "evidence_unavailable", copy.skipReasons.evidence_unavailable],
+      ["broll", "tool_rejected", copy.libraryRejected.broll],
+      ["broll", "evidence_unavailable", copy.skipReasons.evidence_unavailable],
     ] as const) {
       await openRun(
         shortFormRun({
           state: "Completed",
-          planning: { skippedStages: [{ stage: "music", reason }] },
+          planning: { skippedStages: [{ stage, reason }] },
         }),
         {},
         language,
       );
       const notice = (await screen.findByText(copy.skippedTitle)).closest("[role=status]")!;
-      assert.equal(notice.querySelector("li")!.textContent, `${copy.editStages.music}: ${text}`);
+      assert.equal(notice.querySelector("li")!.textContent, `${copy.editStages[stage]}: ${text}`);
       assert.match(notice.className, /warning/);
       cleanup();
     }

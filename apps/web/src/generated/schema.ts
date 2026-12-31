@@ -1215,6 +1215,7 @@ export interface components {
       frameRate: components["schemas"]["SourceFrameRateDto"] | null;
       /** @description The validated original of a still picture; unavailable for other kinds. */
       image: components["schemas"]["PreviewAssetDto"];
+      /** @description The picture of a video. For licensed B-roll that a timeline of the Project shows, it is the file of the library itself. */
       proxy: components["schemas"]["PreviewAssetDto"];
       poster: components["schemas"]["PreviewAssetDto"];
       sprite: components["schemas"]["SpritePreviewDto"];
@@ -1511,6 +1512,8 @@ export interface components {
         | "tense"
         | "uplifting"
         | "warm";
+      /** @description US-413: true adds B-roll to a short-form run: licensed footage of the library on an overlay track, over what the speaker talks about. It never covers the first three seconds of the speech, nor a close-up. Without this field, or with false, the video gets no B-roll. Needs targetPlatform and targetDurationUs, or the answer is 400 with the code target_required. The text of a request never asks for B-roll. */
+      targetBroll?: boolean;
     };
     CreateTimelineDto: {
       /** Format: uuid */
@@ -3020,7 +3023,14 @@ export interface operations {
                     toolAttempts: number;
                     skippedStages?: {
                       /** @enum {string} */
-                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
+                      stage:
+                        | "highlights"
+                        | "cleanup"
+                        | "reframe"
+                        | "captions"
+                        | "broll"
+                        | "music"
+                        | "audio";
                       /** @enum {string} */
                       reason:
                         | "tool_unavailable"
@@ -3282,7 +3292,14 @@ export interface operations {
                   toolAttempts: number;
                   skippedStages?: {
                     /** @enum {string} */
-                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
+                    stage:
+                      | "highlights"
+                      | "cleanup"
+                      | "reframe"
+                      | "captions"
+                      | "broll"
+                      | "music"
+                      | "audio";
                     /** @enum {string} */
                     reason:
                       | "tool_unavailable"
@@ -3566,7 +3583,14 @@ export interface operations {
                   toolAttempts: number;
                   skippedStages?: {
                     /** @enum {string} */
-                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
+                    stage:
+                      | "highlights"
+                      | "cleanup"
+                      | "reframe"
+                      | "captions"
+                      | "broll"
+                      | "music"
+                      | "audio";
                     /** @enum {string} */
                     reason:
                       | "tool_unavailable"
@@ -3822,7 +3846,14 @@ export interface operations {
                   toolAttempts: number;
                   skippedStages?: {
                     /** @enum {string} */
-                    stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
+                    stage:
+                      | "highlights"
+                      | "cleanup"
+                      | "reframe"
+                      | "captions"
+                      | "broll"
+                      | "music"
+                      | "audio";
                     /** @enum {string} */
                     reason:
                       | "tool_unavailable"
@@ -4152,7 +4183,14 @@ export interface operations {
                     toolAttempts: number;
                     skippedStages?: {
                       /** @enum {string} */
-                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
+                      stage:
+                        | "highlights"
+                        | "cleanup"
+                        | "reframe"
+                        | "captions"
+                        | "broll"
+                        | "music"
+                        | "audio";
                       /** @enum {string} */
                       reason:
                         | "tool_unavailable"
@@ -4403,7 +4441,8 @@ export interface operations {
                           | "editing.add-caption"
                           | "editing.update-caption-style"
                           | "editing.mix-audio"
-                          | "editing.select-music";
+                          | "editing.select-music"
+                          | "editing.insert-broll";
                         /** @enum {string} */
                         version: "1.0.0" | "2.0.0";
                         inputSha256: string;
@@ -4546,7 +4585,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style, mix-audio and select-music command receipts. See agent-runs.md. */
+      /** @description Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style, mix-audio, select-music and insert-broll command receipts. See agent-runs.md. */
       200: {
         headers: {
           [name: string]: unknown;
@@ -4785,7 +4824,14 @@ export interface operations {
                     toolAttempts: number;
                     skippedStages?: {
                       /** @enum {string} */
-                      stage: "highlights" | "cleanup" | "reframe" | "captions" | "music" | "audio";
+                      stage:
+                        | "highlights"
+                        | "cleanup"
+                        | "reframe"
+                        | "captions"
+                        | "broll"
+                        | "music"
+                        | "audio";
                       /** @enum {string} */
                       reason:
                         | "tool_unavailable"
@@ -5036,7 +5082,8 @@ export interface operations {
                           | "editing.add-caption"
                           | "editing.update-caption-style"
                           | "editing.mix-audio"
-                          | "editing.select-music";
+                          | "editing.select-music"
+                          | "editing.insert-broll";
                         /** @enum {string} */
                         version: "1.0.0" | "2.0.0";
                         inputSha256: string;
@@ -5469,6 +5516,78 @@ export interface operations {
                                 } | null;
                               } | null;
                             };
+                          };
+                        }
+                      | {
+                          /** @enum {number} */
+                          schemaVersion: 8;
+                          id: string;
+                          timelineId: string;
+                          /** @enum {string} */
+                          type: "AddBroll";
+                          payload: {
+                            broll: {
+                              /** @enum {string} */
+                              schemaVersion: "1.0.0";
+                              trackId: string;
+                              hookEndUs: string;
+                            };
+                            sources: {
+                              id: string;
+                              /** @enum {string} */
+                              kind: "video" | "image";
+                              durationUs: string;
+                            }[];
+                            clips: {
+                              clipId: string;
+                              sourceId: string;
+                              inPoint: string;
+                              outPoint: string;
+                              timelineStartUs: string;
+                              reframe: {
+                                effectId: string;
+                                reframe: {
+                                  /** @enum {string} */
+                                  schemaVersion: "1.0.0";
+                                  /** @enum {string} */
+                                  aspect: "9:16" | "1:1" | "16:9";
+                                  source?: {
+                                    width: number;
+                                    height: number;
+                                  };
+                                  segments: {
+                                    startUs: string;
+                                    endUs: string;
+                                    /** @enum {string} */
+                                    layout: "track" | "center" | "blur";
+                                    keyframes: {
+                                      atUs: string;
+                                      x: number;
+                                      y: number;
+                                    }[];
+                                  }[];
+                                };
+                              } | null;
+                              zoom: {
+                                effectId: string;
+                                zoom: {
+                                  /** @enum {string} */
+                                  schemaVersion: "1.0.0";
+                                  startUs: string;
+                                  endUs: string;
+                                  easeInUs: string;
+                                  easeOutUs: string;
+                                  /** @enum {string} */
+                                  easing: "linear" | "ease-in" | "ease-out" | "ease-in-out";
+                                  intensity: number;
+                                  window: {
+                                    x: number;
+                                    y: number;
+                                    size: number;
+                                  };
+                                };
+                              } | null;
+                            }[];
                           };
                         }
                     )[];

@@ -569,6 +569,9 @@ const en = {
         uplifting: "Uplifting",
         warm: "Warm",
       } satisfies Record<RunMusicMood, string>,
+      broll: "Add B-roll",
+      brollHelp:
+        "Optional. Shows licensed footage of what you talk about, for two to four seconds at a time. Your voice goes on, and the first three seconds of your speech always show you.",
     },
     targetRequired:
       "A short-form video needs a platform and a length in their own fields. The text of the request does not set them. Fill in both fields and start again.",
@@ -580,6 +583,7 @@ const en = {
       cleanup: "Hesitation cleanup",
       reframe: "Reframing",
       captions: "Captions",
+      broll: "B-roll",
       music: "Background music",
       audio: "Loudness",
     },
@@ -595,7 +599,10 @@ const en = {
       length_limit: "More cuts would make the video too short.",
       tool_limit: "The run reached its limit of edits, so some cuts may be missing.",
     },
-    musicRejected: "No track of the music library could be added.",
+    libraryRejected: {
+      music: "No track of the music library could be added.",
+      broll: "No footage from the library could be added.",
+    },
     result: "Result",
     noResult: "This run finished without rendering a video.",
     view: "Compare",
@@ -1244,6 +1251,9 @@ const ar: Messages = {
         uplifting: "محفّزة",
         warm: "دافئة",
       },
+      broll: "إضافة لقطات توضيحية",
+      brollHelp:
+        "اختياري. يعرض لقطات مرخّصة لما تتحدث عنه، من ثانيتين إلى أربع ثوانٍ في كل مرة. يستمر صوتك، ولا تغطي اللقطات أول ثلاث ثوانٍ من كلامك.",
     },
     targetRequired:
       "يحتاج الفيديو القصير إلى منصة ومدة في حقليهما، ونص الطلب لا يحددهما. املأ الحقلين ثم ابدأ مجددًا.",
@@ -1255,6 +1265,7 @@ const ar: Messages = {
       cleanup: "إزالة أصوات التردد",
       reframe: "إعادة التأطير",
       captions: "التسميات التوضيحية",
+      broll: "اللقطات التوضيحية",
       music: "موسيقى الخلفية",
       audio: "مستوى الصوت",
     },
@@ -1270,7 +1281,10 @@ const ar: Messages = {
       length_limit: "المزيد من القص سيجعل الفيديو أقصر من اللازم.",
       tool_limit: "بلغ التشغيل حد التعديلات، فقد تنقص بعض عمليات القص.",
     },
-    musicRejected: "تعذّرت إضافة مقطوعة من مكتبة الموسيقى.",
+    libraryRejected: {
+      music: "تعذّرت إضافة مقطوعة من مكتبة الموسيقى.",
+      broll: "تعذّرت إضافة لقطات من المكتبة.",
+    },
     result: "النتيجة",
     noResult: "انتهى هذا التشغيل دون تصيير فيديو.",
     view: "المقارنة",
