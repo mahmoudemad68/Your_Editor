@@ -1,0 +1,183 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/project-v1_9.schema.json",
+  "title": "Canonical project.json 1.9.0",
+  "description": "Adds transitions that a component draws (US-403). It may also hold everything of 1.8.0. A document without such a transition keeps its earlier version. The domain also checks that both clips touch and are long enough.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "timeline"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.9.0"
+    },
+    "project": {
+      "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/project"
+    },
+    "timeline": {
+      "$ref": "#/$defs/timeline"
+    }
+  },
+  "$defs": {
+    "componentTransition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "fromClipId", "toClipId", "kind", "durationUs", "component", "sound"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "fromClipId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "toClipId": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "minLength": 36,
+          "maxLength": 36
+        },
+        "kind": {
+          "const": "component"
+        },
+        "durationUs": {
+          "description": "The transition has half of this time on each side of the cut.",
+          "type": "string",
+          "pattern": "^[1-9][0-9]*$"
+        },
+        "component": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "props"],
+          "properties": {
+            "name": {
+              "$ref": "https://editagent.local/schemas/component-instance-v1.schema.json#/properties/name"
+            },
+            "version": {
+              "$ref": "https://editagent.local/schemas/component-instance-v1.schema.json#/properties/version"
+            },
+            "props": {
+              "$ref": "https://editagent.local/schemas/component-instance-v1.schema.json#/properties/props"
+            }
+          }
+        },
+        "sound": {
+          "description": "What the sound of the two clips does at the cut.",
+          "enum": ["crossfade", "dip"]
+        }
+      }
+    },
+    "track": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "timelineId", "kind", "clips", "transitions"],
+      "properties": {
+        "id": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track/properties/id"
+        },
+        "timelineId": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track/properties/timelineId"
+        },
+        "kind": {
+          "$ref": "https://editagent.local/schemas/project-v1_3.schema.json#/$defs/track/properties/kind"
+        },
+        "clips": {
+          "type": "array",
+          "items": {
+            "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/clip"
+          }
+        },
+        "transitions": {
+          "description": "Structural validation only; Track construction enforces at most one transition per ordered fromClipId/toClipId join.",
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/transition"
+              },
+              {
+                "$ref": "#/$defs/componentTransition"
+              }
+            ]
+          }
+        }
+      }
+    },
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "projectId", "createdAt", "composition", "sources", "tracks"],
+      "properties": {
+        "id": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/id"
+        },
+        "projectId": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/projectId"
+        },
+        "createdAt": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/createdAt"
+        },
+        "composition": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/composition"
+        },
+        "sources": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/sources"
+        },
+        "tracks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/track"
+          }
+        },
+        "captionsV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/captionsV1"
+        },
+        "audioMixV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/audioMixV1"
+        },
+        "fontRolesV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/fontRolesV1"
+        },
+        "componentsV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/componentsV1"
+        },
+        "brollV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_8.schema.json#/$defs/timeline/properties/brollV1"
+        }
+      },
+      "allOf": [
+        {
+          "type": "object",
+          "required": ["tracks"],
+          "properties": {
+            "tracks": {
+              "type": "array",
+              "contains": {
+                "type": "object",
+                "required": ["transitions"],
+                "properties": {
+                  "transitions": {
+                    "type": "array",
+                    "contains": {
+                      "type": "object",
+                      "required": ["kind"],
+                      "properties": {
+                        "kind": {
+                          "const": "component"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

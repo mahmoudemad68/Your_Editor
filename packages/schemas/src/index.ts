@@ -38,6 +38,9 @@ export { default as editHistoryV1_7Schema } from "./edit-history-v1_7.schema.jso
 export { default as projectV1_8Schema } from "./project-v1_8.schema.json";
 export { default as editCommandV9Schema } from "./edit-command-v9.schema.json";
 export { default as editHistoryV1_8Schema } from "./edit-history-v1_8.schema.json";
+export { default as projectV1_9Schema } from "./project-v1_9.schema.json";
+export { default as editCommandV10Schema } from "./edit-command-v10.schema.json";
+export { default as editHistoryV1_9Schema } from "./edit-history-v1_9.schema.json";
 export { default as subjectTrackV1Schema } from "./subject-track-v1.schema.json";
 export { default as editCommandV3Schema } from "./edit-command-v3.schema.json";
 export { default as editHistoryV1_2Schema } from "./edit-history-v1_2.schema.json";
