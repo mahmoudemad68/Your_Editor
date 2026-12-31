@@ -147,8 +147,9 @@ export const brollToolManifest = (): ToolManifest => ({
   capabilities: ["editing"],
   estimatedCostMicros: 0,
   maximumCostMicros: 0,
-  // One search for each moment. The first one of an AI worker also loads its models.
-  timeoutMs: 60_000,
+  // One search for each moment. The first one of an AI worker also loads its models. A run has 120 s
+  // before its render, and an AI worker that is away must not use them up for an optional stage.
+  timeoutMs: 30_000,
   mutating: true,
   validationRules: [],
 });
