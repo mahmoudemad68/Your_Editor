@@ -118,5 +118,15 @@ export async function prepareProfileFixtures({ pool, s3, project, newId, directo
     },
     voices,
     music,
+    // One source for the Arabic texts of the preview gallery and of the reference frames (US-402).
+    arabicSamples: JSON.parse(
+      await readFile(
+        new URL(
+          "../../apps/web/src/presentation/motion-graphics/arabic-samples.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ),
   };
 }

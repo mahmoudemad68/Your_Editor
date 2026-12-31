@@ -44,6 +44,8 @@ COPY workers/ai-worker/src/editagent_ai_worker/contracts/media_analysis_v1_3_gen
 COPY packages/domain packages/domain
 COPY packages/components packages/components
 COPY packages/composition packages/composition
+# The component gallery of the demo serves the default fonts.
+COPY packages/font-core/assets packages/font-core/assets
 COPY tools/schema tools/schema
 RUN pnpm --filter @editagent/web... build
 

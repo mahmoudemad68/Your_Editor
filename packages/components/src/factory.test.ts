@@ -33,6 +33,17 @@ test("the factory creates every registered component by name and version", () =>
   }
 });
 
+test("a sentence that arrives word by word is still one text", () => {
+  // Separate boxes would lose the spaces and the order of a line with two directions.
+  const text = "  ثلاث  عادات with EditAgent, 3 times ",
+    props = { text, textColor: "#ffffff", accentColor: "#ffd166", placement: "middle" },
+    html = renderToStaticMarkup(
+      builtinComponentFactory.create({ name: "animated-text", version: "1.0.0", props }, frame(9)),
+    );
+  assert.equal(html.replace(/<[^>]+>/g, ""), text);
+  assert.doesNotMatch(html, /inline-block/);
+});
+
 test("props reach the markup as text and never as markup", () => {
   const html = renderToStaticMarkup(
     builtinComponentFactory.create(

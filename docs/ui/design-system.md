@@ -2,6 +2,12 @@
 
 Batch B1 implements the shared web primitives from EditAgent DS v1.0. The Figma component sets link to the design variants, including states shown in the gallery. The gallery is available at `/demo/design-system` when `EDITAGENT_DEMO_MODE=enabled`. The demo layout owns the server-side gate and the persistent **Demo mode** landmark. The gallery's theme switch writes `data-theme` on `<html>` for the current visit. The direction switch shows the English LTR or Arabic RTL reference section. [Figma library](https://www.figma.com/design/LyPuHjuwdc6JRU5lIBdPuL?node-id=5-4)
 
+## Component gallery
+
+`/demo/components` shows every [component package](../contracts/components.md) with sample props in the Remotion Player, from the composition that renders the export (US-402). It follows the pattern of `/demo/design-system`: the same server-side gate, and no link in the navigation of creators. The page has the sample text in English and in Arabic (`apps/web/src/presentation/motion-graphics/arabic-samples.json`) and both video shapes. A picture rests on the preview time of its manifest and moves only after Play. A new component package appears without a change; its translated name and Arabic text are optional.
+
+The default fonts come from `/demo/components/fonts/<id>`, which has the same gate and serves only the four files listed in `preview-fonts.json`.
+
 ## Tokens and fonts
 
 - `apps/web/src/app/globals.css` maps the 74 semantic entries in the Figma `tokens.json` export. The `--color-*` families cover canvas, surfaces, text, borders, actions, status, tracks, timeline and effects. The default values are Dark, including for `data-theme="dark"`. `html[data-theme="light"]` overrides the values that differ and changes the browser's `color-scheme`.

@@ -15,6 +15,7 @@ import {
 import { mediaArabicCopy } from "./media/copy";
 import { exportCopy } from "./export/export-copy";
 import { fontCopy } from "./fonts/copy";
+import { componentGalleryCopy } from "./motion-graphics/copy";
 import { globalCopy } from "./global/copy";
 import { switchCopy } from "./language-switcher";
 import { readinessLabels } from "./media/readiness";
@@ -822,6 +823,7 @@ const catalogueDefinitions = {
   "src/presentation/media/readiness.ts": ["readinessLabels"],
   "src/presentation/export/export-copy.ts": ["en", "ar"],
   "src/presentation/fonts/copy.ts": ["en", "ar"],
+  "src/presentation/motion-graphics/copy.ts": ["en", "ar"],
   "src/presentation/global/copy.ts": ["en", "ar"],
   "src/presentation/language-switcher.tsx": ["switchCopy"],
 } satisfies Record<string, readonly string[]>;
@@ -1559,6 +1561,7 @@ test("Arabic and English catalogues have matching keys, nonempty values and para
     parity(switchCopy.en, switchCopy.ar, "language switch"),
     parity(exportCopy("en"), exportCopy("ar"), "export"),
     parity(fontCopy("en"), fontCopy("ar"), "fonts"),
+    parity(componentGalleryCopy("en"), componentGalleryCopy("ar"), "motion graphics"),
     parity(capabilityEnglish, capabilityArabic, "capabilities"),
     parity(englishKeys(editorArabicCopy), editorArabicCopy, "editor"),
     parity(englishKeys(mediaArabicCopy), mediaArabicCopy, "media"),

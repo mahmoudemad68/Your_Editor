@@ -41,12 +41,18 @@ test("the built-in components are registered from their folders", () => {
   assert.deepEqual(
     builtinComponents.list().map(({ name, version, category }) => [name, version, category]),
     [
+      ["animated-text", "1.0.0", "text"],
+      ["callout", "1.0.0", "callout"],
+      ["keyword-pop", "1.0.0", "text"],
+      ["lower-third", "1.0.0", "lower_third"],
+      ["progress-bar", "1.0.0", "progress"],
       ["solid", "1.0.0", "background"],
+      ["title-animation", "1.0.0", "title"],
       ["title", "1.0.0", "title"],
     ],
   );
-  assert.equal(builtinComponents.list("title").length, 1);
-  assert.equal(builtinComponents.list("callout").length, 0);
+  assert.equal(builtinComponents.list("title").length, 2);
+  assert.equal(builtinComponents.list("transition").length, 0);
   assert.throws(() => {
     (builtinComponents.list()[0] as { name: string }).name = "changed";
   }, TypeError);

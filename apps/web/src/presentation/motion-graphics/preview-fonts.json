@@ -1,0 +1,10 @@
+[
+  { "id": "cairo", "file": "cairo/Cairo.ttf", "scripts": ["Latn", "Arab"] },
+  { "id": "inter", "file": "inter/Inter.ttf", "scripts": ["Latn", "Cyrl", "Grek"] },
+  { "id": "montserrat", "file": "montserrat/Montserrat.ttf", "scripts": ["Latn", "Cyrl"] },
+  {
+    "id": "noto-sans-arabic",
+    "file": "noto-sans-arabic/NotoSansArabic.ttf",
+    "scripts": ["Latn", "Arab"]
+  }
+]

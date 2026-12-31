@@ -1,0 +1,12 @@
+{
+  "animated-text": { "text": "ثلاث عادات غيّرت طريقة عملي مع Open AI كل يوم" },
+  "callout": { "text": "اضغط هنا للبدء" },
+  "keyword-pop": { "text": "التركيز" },
+  "lower-third": { "name": "سلمى حسن", "detail": "مصممة منتجات في EditAgent" },
+  "progress-bar": { "label": "الخطوة 2 من 3" },
+  "title": { "text": "مرحبًا بكم" },
+  "title-animation": {
+    "title": "خصّص وقتًا للعمل العميق",
+    "subtitle": "دليل قصير في ثلاث خطوات"
+  }
+}

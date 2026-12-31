@@ -127,3 +127,28 @@ hand.
 | `profile-remotion-preview.png` | `1ed943d5652e435ea6c7488c8e8a8dc9d965f4455183b5406c25256dc0ace742` |
 | `fonts-installed.png`          | `86da6a4d9a376bbd467415553312f81beabec673da191369e5391d0a9b6b7e43` |
 | `word-captions.png`            | `75603af09427b8b5b624344bd0d43ee4686dbdfe33bbdc1b523e2cf200829a54` |
+
+### Motion graphics pack (US-402)
+
+The twelve `motion-*` cases are new, so the first CI run of the pull request failed with "there is no
+reference frame yet" for each, and their production frames became the references. Each case shows the
+English entry and settled frames and the Arabic settled and exit frames of one component, at 16:9 and
+9:16. All other cases passed that run and are unchanged.
+
+Artifact `18329389597` (`visual-differences-6288d72da35072247dabf427afd9c094c0c1cf58`) of run
+`52960887061`, 2026-12-31, adopted with `pnpm render:visual:update`.
+
+| Reference                         | SHA-256                                                            |
+| --------------------------------- | ------------------------------------------------------------------ |
+| `motion-animated-text-16x9.png`   | `6b5d3747d0270cbc189b35898d4c1baca65a0a2e29c6491b5bd3fece8c131fa4` |
+| `motion-animated-text-9x16.png`   | `85638514e98ee06a0458ba4587daf31a893e34f1690405ca0da54c9ec3306022` |
+| `motion-keyword-pop-16x9.png`     | `a4743692dd48203777ddeb994fbf894bf7eb9f0f632aa3a7fe509ca3335c386a` |
+| `motion-keyword-pop-9x16.png`     | `fa8116c7d714f02d7d9d8664df4205997fa0f54677d3f97bd200b90c77a24163` |
+| `motion-lower-third-16x9.png`     | `539ed3bb5baf3eeea2d29d51e6fed640dcd9866e4887b5e83f4337b1bbab9e7a` |
+| `motion-lower-third-9x16.png`     | `79ec6e094591a8651dc181bc69144144c81796dd751dc45875aecbdce002cb73` |
+| `motion-callout-16x9.png`         | `ad58c1c9adc0409993c5bab8df0975de33a84832d2a10e14789fd01abbdc9f92` |
+| `motion-callout-9x16.png`         | `a255749f3551bc6fdf4398a9103b27c405fe5d270a2f9d4d52fb1810596d6511` |
+| `motion-progress-bar-16x9.png`    | `60514f8fda6e8c17ecf2b218bbc5e91f8daee59e4e4832ea1d0ce424b4ede0cf` |
+| `motion-progress-bar-9x16.png`    | `767a139c487c90aba85b1e34ac686832411887e980a05a7d87b0660a156eddfc` |
+| `motion-title-animation-16x9.png` | `af88b281ba5bcc60a276e1b246e818b5e4f062dca082a2474ad8ecee368da05c` |
+| `motion-title-animation-9x16.png` | `50b8aa8740e4462dc66abef754cc6c49c4214259a10043ec36564825693e8bab` |

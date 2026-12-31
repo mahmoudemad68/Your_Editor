@@ -24,7 +24,7 @@ The domain defines ports. Infrastructure implements them. The composition root i
 
 `packages/schemas` and `packages/shared` are not domain. Application, presentation, infrastructure, and composition may depend on them. Domain may not.
 
-`packages/composition` is the single `TimelineV1` Remotion implementation: timeline mapping, props and React components. The render worker bundles it for rendering and `apps/web` runs it in the Remotion Player (US-418). It reaches no network, storage or process; its host supplies media URLs. Its root entry point has no React or Remotion import, so worker code can map a timeline without either.
+`packages/composition` is the single `TimelineV1` Remotion implementation: timeline mapping, props and React components. The render worker bundles it for rendering and `apps/web` runs it in the Remotion Player (US-418). It reaches no network, storage or process; its host supplies media URLs. Its root entry point has no React or Remotion import, so worker code can map a timeline without either. It also exports the list of component manifests, because the web app may not import `packages/components` (US-402).
 
 `packages/components` holds the component packages, their registry and their factory (US-401). Its root entry point has no React or Remotion import, so the agent worker can list and check components without them; `@editagent/components/react` has the implementations. React and Remotion are development dependencies of this package: the render bundle and the web build take that entry point in at build time, and a peer dependency would install both in the image of the agent worker. See [the component contract](../contracts/components.md).
 

@@ -11,49 +11,14 @@ import { contentLanguage } from "../text/content-language";
 import { Button } from "../ui/button";
 import { Skeleton } from "../ui/surfaces";
 import { browserFontApi } from "../fonts/font-api";
+import { usePlayerRuntime, type TimelineSnapshot } from "../player-runtime";
 import { useEditorCopy } from "./copy";
 import type { PreviewClock } from "./preview-clock";
 import { frameAt, frameUs } from "./time";
 import { usePreviewFonts } from "./use-preview-fonts";
 import { usePreviewMedia } from "./use-preview-media";
 
-/** Remotion, the composition and the domain mapping stay out of the page's own bundle. */
-async function loadPlayer() {
-  const [{ Player }, { MediaSourceProvider, TimelineComposition }, mapping] = await Promise.all([
-    import("@remotion/player"),
-    import("@editagent/composition/react"),
-    import("@editagent/composition"),
-  ]);
-  return { Player, MediaSourceProvider, TimelineComposition, ...mapping };
-}
-type Runtime = Awaited<ReturnType<typeof loadPlayer>>;
-type Snapshot = Parameters<Runtime["previewCompositionProps"]>[0];
-
 const NO_IDS: readonly string[] = [];
-
-function useRuntime() {
-  const [runtime, setRuntime] = useState<Runtime | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    loadPlayer().then(
-      (loaded) => alive && setRuntime(loaded),
-      () => alive && setFailed(true),
-    );
-    return () => {
-      alive = false;
-    };
-  }, [attempt]);
-  return {
-    runtime,
-    failed,
-    retry: () => {
-      setFailed(false);
-      setAttempt((value) => value + 1);
-    },
-  };
-}
 
 function Notice({ children }: { children: ReactNode }) {
   return (
@@ -94,12 +59,12 @@ export function CompositionPreview({
 }) {
   const copyText = useEditorCopy();
   const { language } = usePreferences();
-  const { runtime, failed: runtimeFailed, retry: retryRuntime } = useRuntime();
+  const { runtime, failed: runtimeFailed, retry: retryRuntime } = usePlayerRuntime();
   const [player, setPlayer] = useState<PlayerRef | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
 
   // The route returns the canonical snapshot; the mapping validates every field again.
-  const snapshot = saved.timeline as unknown as Snapshot;
+  const snapshot = saved.timeline as unknown as TimelineSnapshot;
   // `null` while something loads; "invalid" when the renderer would refuse this timeline too.
   const chosen = useMemo(() => {
     if (!runtime) return null;
