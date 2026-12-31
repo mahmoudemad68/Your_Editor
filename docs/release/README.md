@@ -87,6 +87,11 @@ The next story that makes one of these workers read a new column adds it to `REQ
 
 Migrations `0045_music_loop.sql` and `0046_agent_run_music.sql` are part of the same release, and `agent-worker` waits for them too. Every admission names the column `target_music_mood`, also when it is empty, and an older worker does not accept a configuration with a mood. For a rollback, let the runs with a mood finish or cancel them first (`target_music_mood IS NOT NULL` in the query for 0043 above).
 
+Migration `0047_agent_run_broll.sql` adds `target_broll` in the same way, and `agent-worker` waits for it. Two things differ from music:
+
+- A timeline with B-roll is a document of version 1.7.0. An API or a worker from before it cannot read such a timeline at all. Before a rollback, let the runs with B-roll finish or cancel them (`target_broll IS NOT NULL`), and expect their timelines to be unreadable until the next upgrade. Nothing changes them.
+- `agent-worker` asks the AI worker for the search. Without the AI worker, or on one without the embedding models, the search ends after 30 seconds and the run goes on without B-roll. The wait counts towards the deadline of the run (120 seconds before the render), so a slow run can end with `DEADLINE_EXCEEDED`.
+
 **Rollback:** roll back the workers, then the API. The table and its trigger can stay, and the credits must not be dropped: they are the record of what a published video owes. An older render worker refuses a timeline with library music as an untrusted asset, and an older agent worker does not find its source. Such a timeline is not changed, and it works again after the next upgrade.
 
 ## Turn on the Claude planner

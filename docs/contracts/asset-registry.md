@@ -6,8 +6,8 @@ media (US-122) and [fonts](font-registry.md) keep their own registries.
 
 The registry is shared by all Projects. There is no HTTP route yet: an operator imports packs, and
 [the search by meaning](#search-by-meaning-us-412) reads the tables directly. The
-[music choice](audio-mix.md#music-from-the-registry-us-414) of US-414 puts a track into a timeline. The
-insertion tool for B-roll (US-413) does not exist yet.
+[music choice](audio-mix.md#music-from-the-registry-us-414) of US-414 and the
+[B-roll tool](broll.md) of US-413 put assets into a timeline.
 
 ## Asset
 
@@ -114,13 +114,14 @@ used: the asset ID, its digest and name, the license (kind, ID and link), the at
 and link of the source. A video that uses an asset under CC BY needs exactly these to credit it.
 
 - A trigger on `editing_timelines` writes the row in the transaction that saves the timeline. Every way
-  to save a timeline is covered, and no tool can forget it. The rule holds for every category, so B-roll
-  of US-413 gets its credit the same way.
+  to save a timeline is covered, and no tool can forget it. The rule holds for every category, so [B-roll](broll.md)
+  gets its credit the same way.
 - The row is a copy. A takedown deletes the asset, and a video that is already published still needs its
   credit.
 - An undo does not remove the row, because an earlier export can contain the asset. The table therefore
   says what the project has used, not what its timeline holds now.
-- The render worker reads library music only for a project that has the credit with the same digest.
+- The render worker reads library music and B-roll only for a project that has the credit with the same
+  digest. The preview of B-roll has the same rule.
 
 Nothing shows the credits to a person yet: there is no API route, no screen and no text in the export.
 
@@ -139,8 +140,9 @@ against it.
 ## Search by meaning (US-412)
 
 `assets.search-assets@1.0.0` in the Tool SDK takes a short text in Arabic or English and one category,
-and returns the assets that fit best. No agent run has it and no API route uses it yet: US-413
-decides who gets it. US-414 chooses music without it.
+and returns the assets that fit best. No agent run has this tool and no API route uses it. The
+[B-roll tool](broll.md) uses the same search inside trusted code, and takes only reviewed packs from it.
+US-414 chooses music without it.
 
 | Input                            | Rule                                                                      |
 | -------------------------------- | ------------------------------------------------------------------------- |
