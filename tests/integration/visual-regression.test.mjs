@@ -185,6 +185,8 @@ test("every component of the compositions has a case", async () => {
     "utf8",
   );
   for (const [, type] of catalog.matchAll(/type: "([a-z-]+-v\d+)"/g)) found.add(type);
+  // The component packages (US-401).
+  for (const folder of await readdir(`${root}packages/components/src/plugins`)) found.add(folder);
   assert.ok(["solid-v1", "title-v1", "word-captions-v1"].every((type) => found.has(type)));
   assert.deepEqual(Object.keys(components).sort(), [...found].sort());
   for (const [name, labels] of Object.entries(components)) {

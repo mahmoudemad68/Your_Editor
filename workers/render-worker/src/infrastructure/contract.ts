@@ -8,6 +8,8 @@ import {
   audioMixV1Schema,
   projectV1_5Schema,
   projectV1_6Schema,
+  projectV1_7Schema,
+  componentInstanceV1Schema,
   reframeV1Schema,
   zoomV1Schema,
 } from "@editagent/schemas";
@@ -35,6 +37,8 @@ function renderValidator() {
       audioMixV1Schema,
       projectV1_5Schema,
       projectV1_6Schema,
+      projectV1_7Schema,
+      componentInstanceV1Schema,
       reframeV1Schema,
       zoomV1Schema,
     ])
@@ -57,8 +61,6 @@ export function parseRenderInput(value: unknown): RenderInput {
     try {
       mapTimeline(p);
       outputTiming(p);
-      if (p.props.components.some((b) => b.type === "title-v1" && !wellFormed(b.props.text)))
-        throw new Error();
     } catch (cause) {
       throw new TimelineRenderContractError(cause);
     }

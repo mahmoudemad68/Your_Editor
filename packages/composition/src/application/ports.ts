@@ -65,4 +65,7 @@ export interface TextFace {
   readonly unicodeRange: string;
 }
 /** The faces of each kind of text, best first. A character outside them uses the installed fonts. */
-export type TextFaces = Readonly<Record<"captions" | "titles", readonly TextFace[]>>;
+export type TextFaces = Readonly<Record<"captions" | "titles", readonly TextFace[]>> & {
+  /** Components that ask for their own fonts (US-401), by `name@version`. */
+  readonly components?: Readonly<Record<string, readonly TextFace[]>>;
+};

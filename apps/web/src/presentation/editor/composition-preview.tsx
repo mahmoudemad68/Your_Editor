@@ -123,7 +123,7 @@ export function CompositionPreview({
     if (!runtime || !chosen || !fonts) return null;
     try {
       const props = runtime.previewCompositionProps(snapshot, fonts);
-      const faces = Object.values(props.textFaces ?? {}).flat();
+      const faces = props.textFaces ? runtime.plannedFaces(props.textFaces) : [];
       return {
         props,
         sources: runtime.previewSources(snapshot),

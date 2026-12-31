@@ -24,6 +24,8 @@ import {
   type TimelinePlan,
 } from "../application/timeline-mapping.js";
 import { pictureLayout, zoomTransform, type ObjectFit } from "../application/picture-layout.js";
+import { componentKey } from "@editagent/components";
+import { builtinComponentFactory } from "@editagent/components/react";
 import type { ReframeV1, ZoomV1 } from "@editagent/domain";
 export interface TimelineCompositionProps extends Record<string, unknown> {
   /** Pixel size of the encoded file; `plan.timing` holds the composition size. */
@@ -118,27 +120,20 @@ function content(m: MappedClip, frame: number, p: TimelineCompositionProps, url:
       </AbsoluteFill>
     );
   if (c.kind === "graphics") {
-    const b = p.components.find((b) => b.componentId === c.componentId)!;
-    // The contract and factory admit only these compile-time implementations.
-    if (b.type === "solid-v1") return <AbsoluteFill style={{ backgroundColor: b.props.color }} />;
-    if (b.type === "title-v1")
-      return (
-        <AbsoluteFill
-          style={{
-            backgroundColor: b.props.background,
-            color: b.props.color,
-            ...textStyle(p.textFaces, "titles"),
-            fontSize: b.props.fontSize,
-            alignItems: "center",
-            justifyContent: "center",
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-          }}
-        >
-          <UnicodeText text={b.props.text} />
-        </AbsoluteFill>
-      );
-    throw new Error("Unknown registered component.");
+    const instance = p.plan.components?.find((item) => item.id === c.componentId);
+    if (!instance) throw new Error("Unknown registered component.");
+    const { width, height, frameRate } = p.plan.timing,
+      key = componentKey(instance);
+    // The registry checked the props when the timeline was mapped.
+    return builtinComponentFactory.create(instance, {
+      frame,
+      durationInFrames: m.durationInFrames,
+      frameRate,
+      width,
+      height,
+      Text: UnicodeText,
+      textStyle: textStyle(p.textFaces, p.textFaces?.components?.[key] ? key : "titles"),
+    });
   }
   // All sound comes from the mix, which ramps every join. Clips only bring pictures.
   if (c.kind === "audio") return null;

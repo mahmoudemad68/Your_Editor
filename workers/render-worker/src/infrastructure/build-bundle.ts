@@ -3,6 +3,7 @@ import { bundle } from "@remotion/bundler";
 import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { builtinComponents } from "@editagent/components";
 async function main() {
   const destination = path.join(__dirname, "../bundle");
   const temp = await mkdtemp(path.join(__dirname, "../.bundle-"));
@@ -69,6 +70,7 @@ async function main() {
       "font-core",
       "job-queue",
       "tool-sdk",
+      "components",
       "composition",
     ])
       await runtime(path.join(repository, "packages", name, "dist"), "packages/" + name);
@@ -99,6 +101,8 @@ async function main() {
               )
               .digest("hex"),
           },
+          // The render version covers their code: the bundle holds it.
+          ...builtinComponents.list().map(({ name, version }) => ({ name, version })),
         ],
         bundleInvocationCount,
       }) + "\n",
