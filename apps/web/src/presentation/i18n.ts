@@ -450,6 +450,20 @@ const en = {
     plannerBody:
       "A run started now stops at the planning step and changes nothing. Prompts cannot be sent yet.",
     start: "Start a run",
+    startInEditor:
+      "To choose a platform, a length, music or B-roll, open the editor and start the run in its AI assistant.",
+    assistant: {
+      title: "Make a short-form video",
+      intro:
+        "The AI editor turns this timeline into a short-form video and saves its changes to the timeline. You can follow each step.",
+      plannerTitle: "You cannot write a request here yet",
+      plannerBody:
+        "The run follows the fields below. On a server without an AI planner it stops at the planning step and changes nothing.",
+      loading: "Loading the timeline…",
+      noTimeline: "Open or create a timeline first. A run edits a saved timeline.",
+      unsavedCaptions:
+        "You have caption changes that are not saved. Save or discard them before you start a run.",
+    },
     starting: "Starting…",
     startFailed: "The run could not start",
     older: "Show older runs",
@@ -1133,6 +1147,20 @@ const ar: Messages = {
     plannerBody:
       "أي تشغيل يبدأ الآن يتوقف عند خطوة التخطيط ولا يغيّر شيئًا. لا يمكن إرسال الطلبات النصية بعد.",
     start: "بدء تشغيل",
+    startInEditor:
+      "لاختيار المنصة أو المدة أو الموسيقى أو اللقطات التوضيحية، افتح المحرر وابدأ التشغيل من مساعد الذكاء الاصطناعي فيه.",
+    assistant: {
+      title: "إنشاء فيديو قصير",
+      intro:
+        "يحوّل محرر الذكاء الاصطناعي هذا الخط الزمني إلى فيديو قصير ويحفظ تغييراته فيه. يمكنك متابعة كل خطوة.",
+      plannerTitle: "لا يمكن كتابة طلب هنا بعد",
+      plannerBody:
+        "يتبع التشغيل الحقول أدناه. على خادم بلا مخطّط ذكاء اصطناعي يتوقف عند خطوة التخطيط ولا يغيّر شيئًا.",
+      loading: "جارٍ تحميل الخط الزمني…",
+      noTimeline: "افتح خطًا زمنيًا أو أنشئ واحدًا أولًا. يعمل التشغيل على خط زمني محفوظ.",
+      unsavedCaptions:
+        "لديك تغييرات غير محفوظة في التسميات التوضيحية. احفظها أو تجاهلها قبل بدء التشغيل.",
+    },
     starting: "جارٍ البدء…",
     startFailed: "تعذّر بدء التشغيل",
     older: "عرض تشغيلات أقدم",

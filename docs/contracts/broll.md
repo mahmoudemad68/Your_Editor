@@ -59,7 +59,7 @@ A still picture gets one [zoom](zoom.md) to 1.12 in its center for the whole tim
 
 ## How a creator gets B-roll
 
-The short-form form has a checkbox "Add B-roll", and the [run request](agent-runs.md#admission-and-state) the field `targetBroll`. It is off at the start. The wish is stored with the run, never changes, and gives the run the capability `broll`. The [B-roll stage](agent-planning.md#b-roll) runs after the captions and before the music. Its density follows the creativity level: `full` for Creative and `light` for Balanced. A Conservative run cannot have B-roll.
+The short-form form has a checkbox "Add B-roll". It is in the "AI assistant" tab of the editor for the first run of a timeline, and beside "Run again" for a later one. The checkbox sets the field `targetBroll` of the [run request](agent-runs.md#admission-and-state). It is off at the start. The wish is stored with the run, never changes, and gives the run the capability `broll`. The [B-roll stage](agent-planning.md#b-roll) runs after the captions and before the music. Its density follows the creativity level: `full` for Creative and `light` for Balanced. A Conservative run cannot have B-roll.
 
 No model has a part in it. The search uses the two embedding models of [US-412](asset-registry.md#models) on the CPU of the AI worker, so no word leaves the installation. When that worker does not run, the search takes until the time limit of the tool, 30 s, and the run goes on without B-roll. These 30 s are part of the 120 s that a run has before its render.
 

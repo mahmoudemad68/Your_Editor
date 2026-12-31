@@ -74,8 +74,12 @@ chosen in advance. "Background music" is optional and starts with "No music", an
 sends a request without the two values by accident. A run that was refused for its target, or that left
 stages out, was short-form, and its form does not have that choice. A failed or cancelled run of a timeline
 shows the form beside "Run again", with the values that its refusal states. The composer of the demo
-assistant has it too, and starts with the platform and the length that its sample instruction names. It has no field for music or B-roll, because it changes no real video. The
-live assistant has no composer yet, also when a planner is configured.
+assistant has it too, and starts with the platform and the length that its sample instruction names. It has no field for music or B-roll, because it changes no real video.
+The first run of a timeline starts in the live editor. The "AI assistant" tab has the same form, with music and
+B-roll off, and binds the request to the timeline on screen and its current saved hash. The tab has no text
+field, also when a planner is configured. It offers no run without a saved timeline, during a save, or while an
+edit is not saved. The web server cannot know whether the API has a planner, so the tab says what happens
+without one. "Start a run" on the Runs page still sends a key alone, and the page points to the editor.
 
 A run that is not short-form has no target and is stored, hashed and answered as before. The run view does not repeat the
 target, because its schema is closed and older clients would refuse a new field.

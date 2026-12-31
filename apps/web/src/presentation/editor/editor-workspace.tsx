@@ -210,7 +210,7 @@ export function EditorWorkspace({
   workspace: WorkspaceCapabilities | null;
 }) {
   const copyText = useEditorCopy();
-  const { language } = useMessages();
+  const { language, liveRuns } = useMessages();
   const mode = workspace?.mode.kind ?? "live";
   const history = workspace?.history ?? null;
   const [chosenMedia, setChosenMedia] = useState<string | null>(null);
@@ -985,6 +985,9 @@ export function EditorWorkspace({
           projectId={projectId}
           controller={controller}
           targetLabel={targetLabel}
+          runBlocked={
+            guard("run") ?? (liveCaptions.dirty ? liveRuns.assistant.unsavedCaptions : null)
+          }
         />
       ),
     },

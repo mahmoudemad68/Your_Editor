@@ -12,6 +12,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import type { AgentRunAdmission, AgentRunApi } from "../agent-run-contract";
 import type { AgentPromptRequest } from "../contracts/agent-port";
 import type { EditorApi, EditorRender, EditorTimeline } from "../editor-contract";
 import type { JobEventStream, MediaJobApi } from "../job-contract";
@@ -77,6 +78,7 @@ function liveWorkspace(
     read?: EditorApi["read"];
     listProjects?: ProjectApi["listProjects"];
     startRender?: EditorApi["render"];
+    startRun?: AgentRunApi["start"];
   } = {},
 ) {
   const edits: Edit[] = [];
@@ -125,7 +127,9 @@ function liveWorkspace(
     silence: liveTransports().silence,
     jobs,
     jobEvents,
-    agentRuns: liveTransports().agentRuns,
+    agentRuns: liveTransports({
+      agentRuns: options.startRun ? { start: options.startRun } : {},
+    }).agentRuns,
     agentRunEvents: liveTransports().agentRunEvents,
     loadAnalysis: async () => ({ ok: false, status: 404, message: "Analysis is not available." }),
   });
@@ -964,13 +968,50 @@ test("a stale-hash conflict keeps the draft, blocks edits and offers review and 
   assert.equal(live.reads.length, 3);
 });
 
-test("live AI tab is honestly unavailable and has no demo link unless the demo is enabled", async () => {
-  renderLive(liveWorkspace());
+test("live AI tab starts a run without a prompt and has no demo link unless the demo is enabled", async () => {
+  const admissions: AgentRunAdmission[] = [];
+  renderLive(
+    liveWorkspace({
+      startRun: async (_project, admission) => {
+        admissions.push(admission);
+        return { ok: false, status: 409, message: "AGENT_RUN_CONFLICT" };
+      },
+    }),
+  );
   await timelineRegion();
+  const copy = messagesFor("en").liveRuns;
   fireEvent.click(screen.getByRole("tab", { name: "AI assistant" }));
   const panel = screen.getByRole("tabpanel", { name: "AI assistant" });
-  assert.ok(within(panel).getByText("AI editing is not available here"));
-  assert.ok(within(panel).getByText("PLANNER_NOT_CONFIGURED"));
+  assert.ok(within(panel).getByText(copy.assistant.plannerTitle));
+  assert.equal(within(panel).queryByRole("textbox", { name: "Instruction" }), null);
+  const start = within(panel).getByRole<HTMLButtonElement>("button", { name: copy.start });
+
+  // QA-413-1: the run is bound to the timeline on screen and its saved state.
+  fireEvent.change(within(panel).getByRole("combobox", { name: copy.target.platform }), {
+    target: { value: "reels" },
+  });
+  fireEvent.change(within(panel).getByRole("textbox", { name: copy.target.seconds }), {
+    target: { value: "30" },
+  });
+  fireEvent.click(within(panel).getByRole("checkbox", { name: copy.target.broll }));
+  // An unsaved trim would be lost on the page of the run.
+  const { value } = field("Trim end (timeline seconds)");
+  fireEvent.change(field("Trim end (timeline seconds)"), { target: { value: "1.5" } });
+  assert.equal(start.disabled, true);
+  fireEvent.change(field("Trim end (timeline seconds)"), { target: { value } });
+  assert.equal(start.disabled, false);
+  fireEvent.click(start);
+  await within(panel).findByRole("alert");
+  assert.deepEqual(
+    admissions.map((admission) => admission.source),
+    [
+      {
+        timelineId: TIMELINE,
+        stateSha256: "a".repeat(64),
+        target: { platform: "reels", durationUs: "30000000", broll: true },
+      },
+    ],
+  );
   assert.equal(within(panel).queryByRole("link"), null, "no link to a demo that would 404");
   assert.equal(within(panel).queryByRole("button", { name: "Plan edit" }), null);
   assert.equal(within(panel).queryByText(/Simulated/), null);
