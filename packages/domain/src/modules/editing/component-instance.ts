@@ -19,11 +19,14 @@ const PROPERTY = /^[a-z][A-Za-z0-9]{0,31}$/;
 
 export type ComponentProp =
   string | number | boolean | readonly ComponentProp[] | { readonly [name: string]: ComponentProp };
-export interface ComponentInstanceV1 {
-  readonly id: string;
+/** Which component draws, and with which props. */
+export interface ComponentReferenceV1 {
   readonly name: string;
   readonly version: string;
   readonly props: { readonly [name: string]: ComponentProp };
+}
+export interface ComponentInstanceV1 extends ComponentReferenceV1 {
+  readonly id: string;
 }
 
 export function componentName(value: unknown): string {
@@ -38,7 +41,7 @@ export function componentVersion(value: unknown): string {
   return version;
 }
 /** Bounded plain data. Nothing in it can be code, and the renderer never reads a prop as code. */
-function componentProps(value: unknown): ComponentInstanceV1["props"] {
+function componentProps(value: unknown): ComponentReferenceV1["props"] {
   let values = 0;
   const visit = (item: unknown, depth: number): void => {
     if (++values > COMPONENT_LIMITS.propsValues || depth > COMPONENT_LIMITS.propsDepth)
@@ -66,14 +69,17 @@ function componentProps(value: unknown): ComponentInstanceV1["props"] {
   object(value, value && typeof value === "object" ? Object.keys(value) : []);
   visit(value, 0);
   // Sorted, because PostgreSQL gives the keys of a stored document back in its own order.
-  return canonical(value) as ComponentInstanceV1["props"];
+  return canonical(value) as ComponentReferenceV1["props"];
 }
-export function restoreComponentInstance(value: unknown): ComponentInstanceV1 {
-  const d = object(value, ["id", "name", "version", "props"]);
+/** Reads the three fields. The caller has checked that there are no others. */
+export function restoreComponentReference(d: Record<string, unknown>): ComponentReferenceV1 {
   return {
-    id: componentId(text(d.id)),
     name: componentName(d.name),
     version: componentVersion(d.version),
     props: componentProps(d.props),
   };
+}
+export function restoreComponentInstance(value: unknown): ComponentInstanceV1 {
+  const d = object(value, ["id", "name", "version", "props"]);
+  return { id: componentId(text(d.id)), ...restoreComponentReference(d) };
 }

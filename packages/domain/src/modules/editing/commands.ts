@@ -6,6 +6,7 @@ import {
   Clip,
   ComponentInstance,
   Timeline,
+  Transition,
   newestVersion,
   requireVersion,
   timelineVersion,
@@ -13,6 +14,7 @@ import {
   type SourceSnapshot,
   type TimelineDocumentVersion,
   type TimelineSnapshot,
+  type TransitionSnapshot,
 } from "./timeline.js";
 import { object, list, text, numeric, unique, canonical } from "./validation.js";
 import {
@@ -33,6 +35,7 @@ import {
 import { fontRole, restoreFontRoles, roleFontId, type FontRole } from "./font-roles.js";
 import { restoreZoom, zoomOverlaps, type ZoomV1 } from "./zoom.js";
 import { restoreComponentInstance, type ComponentInstanceV1 } from "./component-instance.js";
+import { maximumTransitionUs } from "./transition.js";
 import {
   MAX_RANGE_REMOVALS,
   RANGE_REMOVAL_SOURCES,
@@ -41,7 +44,7 @@ import {
 import { AUDIO_MIX_LIMITS, restoreAudioMix, type AudioMixV1, type MusicClip } from "./audio-mix.js";
 import { BROLL_LIMITS, restoreBroll, type BrollV1 } from "./broll.js";
 
-type CommandVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+type CommandVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10;
 interface Base {
   readonly schemaVersion: CommandVersion;
   readonly id: string;
@@ -81,8 +84,14 @@ export interface RangeRemoval {
   /** The requests that produced this cut. */
   requested: RequestedRemoval[];
 }
+export type PluginTransition = Extract<TransitionSnapshot, { kind: "component" }>;
 export type EditCommand = Base &
   (
+    | {
+        /** Puts a transition plugin on the join of two clips. Replaces what the join had. */
+        readonly type: "AddTransition";
+        readonly payload: { transition: PluginTransition };
+      }
     | {
         /** Adds the B-roll with its sources on an overlay track of its own. Replaces earlier B-roll. */
         readonly type: "AddBroll";
@@ -303,6 +312,7 @@ function brollPayload(value: unknown): Payload<"AddBroll"> {
   return { broll, sources, clips };
 }
 function commandVersion(type: unknown): CommandVersion {
+  if (type === "AddTransition") return 10;
   if (type === "AddBroll") return 9;
   if (type === "AddComponent") return 8;
   if (type === "AddZoom") return 7;
@@ -323,6 +333,7 @@ const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>
   7: "1.6.0",
   8: "1.7.0",
   9: "1.8.0",
+  10: "1.9.0",
 };
 const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
@@ -343,6 +354,14 @@ export function parseCommand(value: unknown): EditCommand {
   };
   let command: EditCommand;
   switch (d.type) {
+    case "AddTransition": {
+      const p = object(d.payload, ["transition"]),
+        transition = Transition.restore(p.transition).toSnapshot();
+      if (transition.kind !== "component")
+        throw new DomainError("Adding a transition needs its component.");
+      command = { ...base, type: d.type, payload: { transition } };
+      break;
+    }
     case "AddBroll": {
       command = { ...base, type: d.type, payload: brollPayload(d.payload) };
       break;
@@ -615,6 +634,8 @@ export const AddZoom = (id: string, timeline: string, payload: Payload<"AddZoom"
   make("AddZoom", id, timeline, payload);
 export const AddComponent = (id: string, timeline: string, payload: Payload<"AddComponent">) =>
   make("AddComponent", id, timeline, payload);
+export const AddTransition = (id: string, timeline: string, payload: Payload<"AddTransition">) =>
+  make("AddTransition", id, timeline, payload);
 
 function locate(snapshot: TimelineSnapshot, clipId: string) {
   for (const track of snapshot.tracks) {
@@ -700,6 +721,23 @@ function settleBroll(s: TimelineSnapshot): void {
   s.tracks = s.tracks.filter((t) => t !== track);
   delete s.brollV1;
 }
+/** An edit can part the two clips of a transition plugin or leave one of them too short. It then goes,
+ * like a zoom that no clip shows any more, so a transition never stands in the way of an edit. */
+function settleTransitions(s: TimelineSnapshot): void {
+  const length = (clip: ClipSnapshot) => BigInt(clip.outPoint) - BigInt(clip.inPoint);
+  for (const track of s.tracks)
+    track.transitions = track.transitions.filter((t) => {
+      if (t.kind !== "component") return true;
+      const from = track.clips.find((c) => c.id === t.fromClipId),
+        to = track.clips.find((c) => c.id === t.toClipId);
+      return (
+        from !== undefined &&
+        to !== undefined &&
+        end(from) === BigInt(to.timelineStartUs) &&
+        BigInt(t.durationUs) <= maximumTransitionUs(length(from), length(to))
+      );
+    });
+}
 /** Removes one composition window from every track and closes the gap. */
 function rippleDelete(
   s: TimelineSnapshot,
@@ -758,6 +796,17 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
     throw new DomainError("Command timeline identity differs.");
   const s = timeline.toSnapshot();
   switch (command.type) {
+    case "AddTransition": {
+      const { transition } = command.payload,
+        { track } = locate(s, transition.fromClipId);
+      track.transitions = [
+        ...track.transitions.filter(
+          (t) => t.fromClipId !== transition.fromClipId || t.toClipId !== transition.toClipId,
+        ),
+        transition,
+      ];
+      break;
+    }
     case "AddBroll": {
       const { broll, sources, clips } = command.payload,
         { trackId } = broll;
@@ -1002,6 +1051,8 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
   // A cut can take the last clip of a component out.
   const kept = new Set(s.tracks.flatMap((track) => track.clips.map((c) => c.componentId)));
   if (s.componentsV1) s.componentsV1 = s.componentsV1.filter((c) => kept.has(c.id));
+  // A new transition that does not fit is an error of its command.
+  if (command.type !== "AddTransition") settleTransitions(s);
   // Construct everything before returning or updating a bus: failures cannot publish partial state.
   const result = Timeline.restore(s);
   return Object.freeze({
