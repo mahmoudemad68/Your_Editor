@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { DEFAULT_CAPTION_STYLE, type FontRolesV1 } from "@editagent/domain";
 import { BUNDLED_FONTS, readBundledFont, type BundledFontId } from "@editagent/font-core";
 import { PermanentJobError } from "@editagent/job-queue";
-import { mapTimeline, projectFontIds, renderTexts } from "@editagent/composition";
+import { mapTimeline, projectFontIds, textGroups } from "@editagent/composition";
 import type {
   IRenderFonts,
   ResolvedAsset,
@@ -152,10 +152,10 @@ test("an Arabic-capable choice draws Arabic itself", async (t) => {
 
 test("captions and titles have separate fonts", async (t) => {
   const input = render("Caption", { captions: "inter", titles: "montserrat" }, "Title");
-  assert.deepEqual(renderTexts(input, mapTimeline(input)), {
-    captions: ["Caption"],
-    titles: ["Title"],
-  });
+  assert.deepEqual(textGroups(input, mapTimeline(input)), [
+    { target: { role: "captions" }, fonts: ["inter"], texts: ["Caption"] },
+    { target: { role: "titles" }, fonts: ["montserrat"], texts: ["Title"] },
+  ]);
   const { faces } = await plan(t, input);
   assert.deepEqual([ids(faces.captions), ids(faces.titles)], [["inter"], ["montserrat"]]);
 });
@@ -335,7 +335,7 @@ test("word captions are checked in the text that the composition shows", () => {
   ];
   // Both clips of the fixture play the same source range, so the block is drawn twice.
   assert.deepEqual(
-    [...new Set(renderTexts(input, mapTimeline(input)).captions)],
+    [...new Set(textGroups(input, mapTimeline(input))[0]!.texts)],
     ["مرحبا world\nagain"],
   );
 });

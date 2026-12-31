@@ -9,11 +9,9 @@ import {
   type PlannedFont,
 } from "@editagent/font-core";
 import {
-  DRAWN_ROLES,
-  type DrawnRole,
   FALLBACK_FONTS,
-  renderTexts,
-  roleFont,
+  groupedFaces,
+  textGroups,
   textRuns,
   type TimelinePlan,
 } from "@editagent/composition";
@@ -37,7 +35,6 @@ export async function planTextFaces(
   work: string,
   installed = INSTALLED_FONT,
 ): Promise<TextFaces> {
-  const texts = renderTexts(input, plan);
   const loaded = new Map<string, Promise<PlannedFont>>();
   const bytesOf = (id: string) => {
     if (id === INSTALLED) return readFile(installed);
@@ -68,24 +65,25 @@ export async function planTextFaces(
     files.set(id, name);
     return name;
   };
-  const faces: Record<DrawnRole, TextFace[]> = { captions: [], titles: [] };
-  for (const role of DRAWN_ROLES) {
-    const text = texts[role].flatMap((value) =>
+  const planned: Parameters<typeof groupedFaces>[0][number][] = [];
+  for (const { target, fonts: chosen, texts } of textGroups(input, plan)) {
+    const text = texts.flatMap((value) =>
       textRuns(value).flatMap((run) => (run.emoji ? [] : [run.text])),
     );
     if (text.length === 0) continue;
-    const chosen = roleFont(input, role);
     const chain = new Set(
-      chosen ? [chosen, ...FALLBACK_FONTS, INSTALLED] : [INSTALLED, ...FALLBACK_FONTS],
+      chosen.length ? [...chosen, ...FALLBACK_FONTS, INSTALLED] : [INSTALLED, ...FALLBACK_FONTS],
     );
+    const faces: TextFace[] = [];
     try {
-      const planned = planFontFaces(text, await Promise.all([...chain].map(load)));
-      for (const { fontId, unicodeRange } of planned)
-        if (fontId !== INSTALLED) faces[role].push({ name: await fileOf(fontId), unicodeRange });
+      const fontFaces = planFontFaces(text, await Promise.all([...chain].map(load)));
+      for (const { fontId, unicodeRange } of fontFaces)
+        if (fontId !== INSTALLED) faces.push({ name: await fileOf(fontId), unicodeRange });
     } catch (error) {
       if (error instanceof MissingGlyphs) throw new RenderOutputError("render_text_glyphs_missing");
       throw error;
     }
+    planned.push({ target, faces });
   }
-  return faces;
+  return groupedFaces(planned);
 }

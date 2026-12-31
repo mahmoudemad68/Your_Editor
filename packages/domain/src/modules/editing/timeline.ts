@@ -37,6 +37,11 @@ import {
 import { restoreFontRoles, type FontRolesV1 } from "./font-roles.js";
 import { restoreAudioMix, type AudioMixV1 } from "./audio-mix.js";
 import { MAX_TIMELINE_ZOOMS, restoreZoom, zoomOverlaps, type ZoomV1 } from "./zoom.js";
+import {
+  MAX_TIMELINE_COMPONENTS,
+  restoreComponentInstance,
+  type ComponentInstanceV1,
+} from "./component-instance.js";
 
 export const trackKinds = Object.freeze([
   "video",
@@ -108,6 +113,8 @@ export interface TimelineSnapshot {
   audioMixV1?: AudioMixV1;
   /** Fonts by kind of text (US-407). Needs document version 1.5.0. */
   fontRolesV1?: FontRolesV1;
+  /** Components of the graphics clips (US-401). Needs document version 1.7.0. */
+  componentsV1?: ComponentInstanceV1[];
   id: string;
   projectId: string;
   createdAt: string;
@@ -515,6 +522,7 @@ export interface TimelineOptions {
   captionsV1?: readonly CaptionTrackV1[];
   audioMixV1?: AudioMixV1;
   fontRolesV1?: FontRolesV1;
+  componentsV1?: readonly ComponentInstanceV1[];
   composition?: Composition;
   sources?: readonly TimelineSource[];
   tracks?: readonly Track[];
@@ -523,6 +531,7 @@ export class Timeline {
   readonly captionsV1: readonly CaptionTrackV1[];
   readonly audioMixV1: AudioMixV1 | null;
   readonly fontRolesV1: Readonly<FontRolesV1> | null;
+  readonly componentsV1: readonly ComponentInstanceV1[];
   readonly id: TimelineId;
   readonly projectId: ProjectId;
   readonly createdAt: Instant;
@@ -542,7 +551,15 @@ export class Timeline {
     object(
       options,
       [],
-      ["composition", "sources", "tracks", "captionsV1", "audioMixV1", "fontRolesV1"],
+      [
+        "composition",
+        "sources",
+        "tracks",
+        "captionsV1",
+        "audioMixV1",
+        "fontRolesV1",
+        "componentsV1",
+      ],
     );
     this.id = timelineId(id);
     this.projectId = projectId(project);
@@ -641,6 +658,14 @@ export class Timeline {
     this.checkMusic();
     this.fontRolesV1 =
       options.fontRolesV1 === undefined ? null : freeze(restoreFontRoles(options.fontRolesV1));
+    this.componentsV1 = freeze((options.componentsV1 ?? []).map(restoreComponentInstance));
+    const shown = new Set(this.tracks.flatMap((t) => t.clips.map((c) => String(c.componentId))));
+    if (
+      this.componentsV1.length > MAX_TIMELINE_COMPONENTS ||
+      this.componentsV1.some((component) => !shown.has(component.id))
+    )
+      throw new DomainError("Components are bounded, and a graphics clip shows each of them.");
+    unique([...ids, ...this.componentsV1.map((component) => component.id)]);
     Object.freeze(this);
   }
   private checkMusic(): void {
@@ -670,6 +695,9 @@ export class Timeline {
         : {}),
       ...(this.audioMixV1 ? { audioMixV1: structuredClone(this.audioMixV1) } : {}),
       ...(this.fontRolesV1 ? { fontRolesV1: { ...this.fontRolesV1 } } : {}),
+      ...(this.componentsV1.length
+        ? { componentsV1: structuredClone(this.componentsV1) as ComponentInstanceV1[] }
+        : {}),
       id: this.id,
       projectId: this.projectId,
       createdAt: String(this.createdAt),
@@ -694,7 +722,7 @@ export class Timeline {
     const d = object(
         value,
         ["id", "projectId", "createdAt", "composition", "sources", "tracks"],
-        ["captionsV1", "audioMixV1", "fontRolesV1"],
+        ["captionsV1", "audioMixV1", "fontRolesV1", "componentsV1"],
       ),
       c = object(d.composition, ["width", "height", "frameRate", "durationUs"]),
       f = object(c.frameRate, ["numerator", "denominator"]);
@@ -704,6 +732,9 @@ export class Timeline {
         : { captionsV1: validateCaptionTracks(list(d.captionsV1)) }),
       ...(d.audioMixV1 === undefined ? {} : { audioMixV1: restoreAudioMix(d.audioMixV1) }),
       ...(d.fontRolesV1 === undefined ? {} : { fontRolesV1: restoreFontRoles(d.fontRolesV1) }),
+      ...(d.componentsV1 === undefined
+        ? {}
+        : { componentsV1: list(d.componentsV1).map(restoreComponentInstance) }),
       composition: {
         width: c.width as number,
         height: c.height as number,
@@ -730,7 +761,8 @@ export class Timeline {
  * Version of every document that carries a timeline snapshot. 1.2.0 is only needed by logs and
  * histories with range removals (US-309): a project keeps the result, not the command.
  */
-export type TimelineDocumentVersion = 1 | "1.1.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.6.0";
+export type TimelineDocumentVersion =
+  1 | "1.1.0" | "1.2.0" | "1.3.0" | "1.4.0" | "1.5.0" | "1.6.0" | "1.7.0";
 /** Oldest first. Only the order counts, so numbers may be missing. */
 const documentVersions: readonly unknown[] = [
   1,
@@ -740,11 +772,13 @@ const documentVersions: readonly unknown[] = [
   "1.4.0",
   "1.5.0",
   "1.6.0",
+  "1.7.0",
 ];
 /** The oldest version that can represent the timeline: 1.1.0 for captions, 1.3.0 for reframing,
- * 1.4.0 for an audio mix, 1.5.0 for font roles, 1.6.0 for a zoom. A newer one holds all that an
- * older one does, so the newest feature decides. */
+ * 1.4.0 for an audio mix, 1.5.0 for font roles, 1.6.0 for a zoom, 1.7.0 for a component with its
+ * props. A newer one holds all that an older one does, so the newest feature decides. */
 export function timelineVersion(timeline: Timeline): TimelineDocumentVersion {
+  if (timeline.componentsV1.length) return "1.7.0";
   if (zoomCount(timeline.tracks)) return "1.6.0";
   if (timeline.fontRolesV1) return "1.5.0";
   if (timeline.audioMixV1) return "1.4.0";

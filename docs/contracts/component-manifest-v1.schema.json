@@ -1,0 +1,132 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 40,
+      "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,3})(\\.(0|[1-9][0-9]{0,3})){2}$"
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "pattern": "\\S"
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "text",
+        "lower_third",
+        "callout",
+        "progress",
+        "title",
+        "transition",
+        "layout",
+        "background"
+      ]
+    },
+    "propsSchema": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {}
+    },
+    "duration": {
+      "type": "object",
+      "properties": {
+        "minimumUs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,15})$"
+        },
+        "maximumUs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,15})$"
+        },
+        "defaultUs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,15})$"
+        }
+      },
+      "required": ["minimumUs", "maximumUs", "defaultUs"],
+      "additionalProperties": false
+    },
+    "aspectRatios": {
+      "minItems": 1,
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["16:9", "9:16", "1:1"]
+      }
+    },
+    "requiredFonts": {
+      "maxItems": 4,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 36
+      }
+    },
+    "tags": {
+      "maxItems": 16,
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 32,
+        "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$"
+      }
+    },
+    "source": {
+      "type": "string",
+      "enum": ["builtin", "external", "generated"]
+    },
+    "trustLevel": {
+      "type": "string",
+      "enum": ["trusted", "untrusted"]
+    },
+    "preview": {
+      "type": "object",
+      "properties": {
+        "props": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "atUs": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,15})$"
+        }
+      },
+      "required": ["props", "atUs"],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "name",
+    "version",
+    "description",
+    "category",
+    "propsSchema",
+    "duration",
+    "aspectRatios",
+    "requiredFonts",
+    "tags",
+    "source",
+    "trustLevel",
+    "preview"
+  ],
+  "additionalProperties": false
+}

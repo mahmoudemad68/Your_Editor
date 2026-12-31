@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { COMPONENT_CATEGORIES } from "@editagent/domain";
 import {
   CREATIVITY_POLICY,
   TOOL_CATEGORIES,
@@ -35,6 +36,8 @@ test("AC1: a Conservative run has cleanup, cut, caption and audio tools only", (
   assert.deepEqual(
     [...TOOL_CATEGORIES.keys()].filter((name) => !levelAllowsTool("conservative", name)).sort(),
     [
+      "components.list-components",
+      "editing.add-component",
       "editing.add-zoom",
       "editing.change-speed",
       "editing.crop-video",
@@ -129,6 +132,33 @@ test("US-409: a run cannot remember a style that its own level does not allow", 
   });
   // The arguments of every other tool are a question of its category alone.
   requireInputForLevel("conservative", "editing.add-zoom", { zoomIntensity: 3 });
+});
+
+test("US-401: a run lists and adds only the component categories of its level", () => {
+  const allowed = (level: string, tool: string) =>
+    COMPONENT_CATEGORIES.filter((category) => {
+      try {
+        requireInputForLevel(level as CreativityLevel, tool, { category, categories: [category] });
+        return true;
+      } catch (error) {
+        assert.equal((error as { code: string }).code, "creativity_denied");
+        return false;
+      }
+    });
+  for (const tool of ["components.list-components", "editing.add-component"]) {
+    assert.deepEqual(allowed("conservative", tool), []);
+    assert.deepEqual(allowed("balanced", tool), ["text", "lower_third", "callout", "progress"]);
+    assert.deepEqual(allowed("creative", tool), [...COMPONENT_CATEGORIES]);
+    assert.deepEqual(allowed("autonomous", tool), []);
+  }
+  // One category outside the level refuses the whole list.
+  assert.throws(
+    () =>
+      requireInputForLevel("balanced", "components.list-components", {
+        categories: ["text", "title"],
+      }),
+    { code: "creativity_denied" },
+  );
 });
 
 test("US-412: a run searches only the asset sources of its level", () => {

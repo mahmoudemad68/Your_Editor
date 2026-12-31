@@ -25,6 +25,73 @@ export default tseslint.config(
     },
   },
   {
+    // US-401: a component draws the same picture for the same frame and props, and loads nothing.
+    files: ["packages/components/src/plugins/**"],
+    rules: {
+      "no-restricted-globals": [
+        "error",
+        ...[
+          "Date",
+          "performance",
+          "crypto",
+          "setTimeout",
+          "setInterval",
+          "requestAnimationFrame",
+          "fetch",
+          "XMLHttpRequest",
+          "WebSocket",
+          "EventSource",
+          "Worker",
+          "FontFace",
+          "Image",
+          "document",
+          "window",
+          "self",
+          "globalThis",
+          "navigator",
+          "localStorage",
+          "sessionStorage",
+          "process",
+          "eval",
+          "Function",
+        ].map((name) => ({ name, message: "A component uses its frame and its props only." })),
+      ],
+      "no-restricted-properties": [
+        "error",
+        { object: "Math", property: "random", message: "Use `random(seed)` of Remotion." },
+      ],
+      "no-restricted-imports": [
+        "error",
+        {
+          name: "remotion",
+          importNames: [
+            "Img",
+            "Video",
+            "OffthreadVideo",
+            "Html5Video",
+            "Audio",
+            "Html5Audio",
+            "IFrame",
+            "staticFile",
+            "prefetch",
+            "delayRender",
+            "useDelayRender",
+            "getInputProps",
+          ],
+          message: "A component loads nothing. The host gives it everything that it draws.",
+        },
+      ],
+      "no-restricted-syntax": [
+        "error",
+        { selector: "ImportExpression", message: "Components are bundled at build time." },
+        {
+          selector: "JSXAttribute[name.name='dangerouslySetInnerHTML']",
+          message: "A prop is text, never markup.",
+        },
+      ],
+    },
+  },
+  {
     files: ["packages/media-core/fixtures/**/*.js"],
     languageOptions: {
       globals: {

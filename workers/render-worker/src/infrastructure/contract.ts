@@ -1,4 +1,4 @@
-import Ajv from "ajv/dist/2020.js";
+import Ajv, { type ErrorObject } from "ajv/dist/2020.js";
 import {
   renderJobSchema,
   projectSchema,
@@ -8,22 +8,85 @@ import {
   audioMixV1Schema,
   projectV1_5Schema,
   projectV1_6Schema,
+  projectV1_7Schema,
+  componentInstanceV1Schema,
   reframeV1Schema,
   zoomV1Schema,
 } from "@editagent/schemas";
 import { uuidV7 } from "@editagent/domain";
+import { builtinComponents, type PropsProblem } from "@editagent/components";
 import { PermanentJobError } from "@editagent/job-queue";
-import type { RenderInput, RenderProgress } from "../application/ports.js";
+import type { RenderInput, RenderProgress, TimelineInput } from "../application/ports.js";
 import { mapTimeline, compositionTiming } from "@editagent/composition";
 import { outputTiming } from "../application/render-profile.js";
 let validator: ReturnType<Ajv["compile"]> | undefined;
 /** Public classification stays permanent and sanitized; the typed cause is internal only. */
-export class TimelineRenderContractError extends PermanentJobError {
+class RenderContractError extends PermanentJobError {
   declare readonly cause: unknown;
-  constructor(cause: unknown) {
-    super("Invalid timeline render contract.");
+  constructor(message: string, cause: unknown) {
+    super(message);
     Object.defineProperty(this, "cause", { value: cause, enumerable: false });
   }
+}
+export class TimelineRenderContractError extends RenderContractError {
+  constructor(cause: unknown) {
+    super("Invalid timeline render contract.", cause);
+  }
+}
+/** The internal cause when the JSON schema refuses an input: what it refused, by JSON pointer. It
+ * never holds a value of the caller or a name that neither the schema nor a manifest has. */
+export class RenderSchemaError extends Error {
+  constructor(readonly problems: readonly PropsProblem[]) {
+    super(`Refused by the render schema: ${problems.map((p) => `${p.field} (${p.rule})`).join()}`);
+    this.name = "RenderSchemaError";
+  }
+}
+const UNKNOWN_PROPERTY = "[unknown-property]";
+/** The names of a path in the props of a component, as far as its manifest has them. The schema of
+ * the timeline allows any name there, so the others are data of the caller. */
+function knownPropPath(input: RenderInput, index: number, names: readonly string[]): string[] {
+  const component = (input as TimelineInput).props.timeline.componentsV1?.[index],
+    known: string[] = [];
+  let schema = component && builtinComponents.find(component)?.propsSchema;
+  for (const name of names) {
+    const { items, properties } = (schema ?? {}) as Record<string, Record<string, object>>,
+      child = items ?? (properties && Object.hasOwn(properties, name) ? properties[name] : null);
+    if (!child) return [...known, UNKNOWN_PROPERTY];
+    known.push(name);
+    schema = child as typeof schema;
+  }
+  return known;
+}
+/** The errors that say what is wrong with an input. Ajv reports every branch that it tried: the other
+ * composition, each older version of the timeline and each kind of prop. Only the branch that the
+ * input belongs to gets as far as the wrong value, so the deepest errors are the ones of that. */
+function schemaProblems(value: unknown, errors: readonly ErrorObject[]): PropsProblem[] {
+  const input = value as RenderInput,
+    composition = `#/oneOf/${input?.compositionId === "TimelineV1" ? 1 : 0}/`,
+    depth = ({ instancePath }: ErrorObject) => instancePath.split("/").length;
+  let found = errors.filter(
+    ({ keyword, instancePath, schemaPath }) =>
+      // `contains` only tells two versions of the timeline apart.
+      keyword !== "oneOf" &&
+      keyword !== "contains" &&
+      // Both compositions can refuse the input itself.
+      (instancePath !== "" || schemaPath.startsWith(composition)),
+  );
+  const deepest = found.reduce((most, error) => Math.max(most, depth(error)), 0);
+  found = found.filter((error) => depth(error) === deepest);
+  // A text that is too long is also no number, no list and so on.
+  if (found.some(({ keyword }) => keyword !== "type"))
+    found = found.filter(({ keyword }) => keyword !== "type");
+  const problems = found.map(({ instancePath, keyword, params, propertyName }) => {
+    let path = instancePath.split("/").slice(1);
+    if (keyword === "required") path.push(params.missingProperty as string);
+    else if (/^(additionalProperties|propertyNames)$/.test(keyword) || propertyName !== undefined)
+      path.push(UNKNOWN_PROPERTY);
+    if (path[2] === "componentsV1" && path[4] === "props")
+      path = [...path.slice(0, 5), ...knownPropPath(input, Number(path[3]), path.slice(5))];
+    return { field: `/${path.join("/")}`, rule: keyword };
+  });
+  return [...new Map(problems.map((p) => [`${p.field} ${p.rule}`, p])).values()].slice(0, 8);
 }
 function renderValidator() {
   return (validator ??= new Ajv({ strict: true, strictRequired: false, allErrors: false })
@@ -35,13 +98,20 @@ function renderValidator() {
       audioMixV1Schema,
       projectV1_5Schema,
       projectV1_6Schema,
+      projectV1_7Schema,
+      componentInstanceV1Schema,
       reframeV1Schema,
       zoomV1Schema,
     ])
     .compile(renderJobSchema));
 }
 export function parseRenderInput(value: unknown): RenderInput {
-  if (!renderValidator()(value)) throw new PermanentJobError("Invalid render contract.");
+  const validate = renderValidator();
+  if (!validate(value))
+    throw new RenderContractError(
+      "Invalid render contract.",
+      new RenderSchemaError(schemaProblems(value, validate.errors ?? [])),
+    );
   const p = value as RenderInput;
   const t = compositionTiming(p);
   const fps = t.frameRate.numerator / t.frameRate.denominator;
@@ -58,7 +128,7 @@ export function parseRenderInput(value: unknown): RenderInput {
       mapTimeline(p);
       outputTiming(p);
       if (p.props.components.some((b) => b.type === "title-v1" && !wellFormed(b.props.text)))
-        throw new Error();
+        throw new Error("Ill-formed title.");
     } catch (cause) {
       throw new TimelineRenderContractError(cause);
     }

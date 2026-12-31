@@ -13,3 +13,5 @@ coverage
 coverage.xml
 .coverage
 htmlcov
+# Written by packages/components/discover.mjs, one component per line.
+packages/components/src/*.generated.ts

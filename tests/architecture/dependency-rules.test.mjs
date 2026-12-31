@@ -89,6 +89,17 @@ test("a tool that imports a process, file, or network module is rejected", async
   assert.deepEqual(rejected, ["child_process", "fs/promises", "net"]);
 });
 
+test("a component package that imports a host module, the registry or another one is rejected", async () => {
+  const result = await runCruise(["tests/architecture/fixtures/component-imports-host-access"]);
+  assertRejected(result, "components-no-node-builtins");
+  assertRejected(result, "component-plugins-use-the-sdk-only");
+  assertRejected(result, "component-registry-without-react");
+  const closed = result.output.summary.violations
+    .filter(({ rule }) => rule.name === "component-plugins-use-the-sdk-only")
+    .map(({ to }) => to.replace(/.*packages\/components\/src\//, ""));
+  assert.deepEqual(closed.sort(), ["fs/promises", "plugins/good-v1/manifest.ts", "registry.ts"]);
+});
+
 test("a circular dependency is rejected", async () => {
   const result = await runCruise(["tests/architecture/fixtures/circular"]);
   assertRejected(result, "no-circular");
@@ -123,13 +134,13 @@ test("Next.js source may import react without an architecture violation", async 
   assert.ok(reactImports.every((dep) => dep.couldNotResolve !== true));
 });
 
-test("the configured report keeps and checks imports of the shared composition", async () => {
+test("the configured report keeps and checks imports of the shared composition and its components", async () => {
   const web = "apps/web/src/presentation/editor/composition-preview.tsx";
   const worker = "workers/render-worker/src/composition/index.tsx";
   const run = async (rules) =>
     JSON.parse(
       (
-        await cruise([web, worker], {
+        await cruise([web, worker, "packages/composition/src", "workers/agent-worker/src"], {
           ...options,
           ruleSet: { forbidden: rules },
           validate: true,
@@ -151,18 +162,40 @@ test("the configured report keeps and checks imports of the shared composition",
       ),
       importer,
     );
+  for (const importer of [
+    "packages/composition/src/application/timeline-mapping.ts",
+    "workers/agent-worker/src/controlled.ts",
+  ])
+    assert.deepEqual(edges(importer, "@editagent/components").slice(0, 1), [
+      "packages/components/dist/index.d.ts",
+    ]);
   assert.equal(report.summary.error, 0);
   // The allow-lists see these edges: without their entry for the package they reject them.
   const strict = forbidden.map((rule) =>
-    ["web-allow-list", "render-worker-allow-list"].includes(rule.name)
+    [
+      "web-allow-list",
+      "render-worker-allow-list",
+      "composition-allow-list",
+      "agent-worker-allow-list",
+    ].includes(rule.name)
       ? {
           ...rule,
-          to: { ...rule.to, pathNot: rule.to.pathNot.replace("packages/composition/|", "") },
+          to: {
+            ...rule.to,
+            pathNot: rule.to.pathNot
+              .replace(rule.name === "composition-allow-list" ? "" : "packages/composition/|", "")
+              .replace("packages/components/|", ""),
+          },
         }
       : rule,
   );
   const names = new Set((await run(strict)).summary.violations.map(({ rule }) => rule.name));
-  assert.deepEqual([...names].sort(), ["render-worker-allow-list", "web-allow-list"]);
+  assert.deepEqual([...names].sort(), [
+    "agent-worker-allow-list",
+    "composition-allow-list",
+    "render-worker-allow-list",
+    "web-allow-list",
+  ]);
 });
 
 test("production source satisfies the architecture rules", async () => {

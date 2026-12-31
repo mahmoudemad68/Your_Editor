@@ -4,7 +4,7 @@
  * transcript: every position, boundary, duration and ordering rule is decided here. All times are
  * half-open integer microseconds in source-media coordinates (ADR-008). */
 import { DomainError } from "../../kernel/error.js";
-import { frameTime, type FrameRate } from "../../kernel/time.js";
+import { firstFrameFrom, frameTime, type FrameRate } from "../../kernel/time.js";
 
 export const HIGHLIGHT_MIN_TARGET_US = 3_000_000n;
 export const HIGHLIGHT_MAX_TARGET_US = 600_000_000n;
@@ -280,13 +280,6 @@ function gcd(a: bigint, b: bigint): bigint {
 export function exactFrameStep(rate: FrameRate): bigint {
   const step = rate.numerator / gcd(rate.numerator, 1_000_000n * rate.denominator);
   return step <= 12n ? step : 1n;
-}
-/** First frame that starts at or after `time`. */
-export function firstFrameFrom(time: bigint, rate: FrameRate): bigint {
-  let index = (time * rate.numerator) / (1_000_000n * rate.denominator);
-  while (index > 0n && frameTime(index - 1n, rate) >= time) index--;
-  while (frameTime(index, rate) < time) index++;
-  return index;
 }
 
 /** Fewest frames that last at least `durationUs`. */

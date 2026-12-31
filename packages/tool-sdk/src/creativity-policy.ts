@@ -1,5 +1,6 @@
 /** US-410: how much creative freedom a run has. This table is the only source. The registry uses it to
  * choose what a run sees, and the run guard and the executor use it to refuse a call. */
+import type { ComponentCategory } from "@editagent/domain";
 import type { LoopConfiguration } from "@editagent/schemas";
 import type { AssetSearchCategory } from "./asset-search.js";
 import { ToolError, freeze } from "./validation.js";
@@ -20,16 +21,6 @@ export type ToolCategory =
   | "memory"
   // Looks something up and edits nothing (US-412). `ASSET_SOURCES` has the levels of its arguments.
   | "search";
-/** Component categories of the coming component registry (US-401). */
-export type ComponentCategory =
-  | "text"
-  | "lower_third"
-  | "callout"
-  | "progress"
-  | "title"
-  | "transition"
-  | "layout"
-  | "background";
 /** Asset sources of a run: the project itself and the asset registry (US-411). There is no internet source before US-520. */
 export type AssetSource =
   "project_upload" | "library_music" | "library_sound_effect" | "library_image" | "library_b_roll";
@@ -81,6 +72,9 @@ export const TOOL_CATEGORIES: ReadonlyMap<string, ToolCategory> = new Map<string
   ["editing.change-speed", "speed"],
   // A camera move that the source does not have.
   ["editing.add-zoom", "motion_graphics"],
+  // Their arguments name component categories, and those have levels of their own.
+  ["components.list-components", "motion_graphics"],
+  ["editing.add-component", "motion_graphics"],
   ["memory.record-style", "memory"],
   ["assets.search-assets", "search"],
 ]);
@@ -112,7 +106,7 @@ export function levelAllowsTool(level: CreativityLevel, toolName: string): boole
   const category = TOOL_CATEGORIES.get(toolName);
   return category !== undefined && policyOf(level)?.tools.includes(category) === true;
 }
-/** For the component registry (US-401). Nothing calls it yet. */
+/** For the components of the registry (US-401). The tools ask it for the categories of a call. */
 export const levelAllowsComponent = (level: CreativityLevel, category: ComponentCategory) =>
   policyOf(level)?.components.includes(category) === true;
 /** For the assets of the registry. The asset search asks it for the category of a call. */
@@ -124,8 +118,8 @@ export function requireToolForLevel(level: CreativityLevel, toolName: string): v
   if (!levelAllowsTool(level, toolName))
     throw new ToolError(TOOL_CATEGORIES.has(toolName) ? "creativity_denied" : "denied");
 }
-/** The same question for the arguments of a tool that covers several categories (US-409) or several
- * asset sources (US-412). */
+/** The same question for the arguments of a tool that covers several categories (US-409), several
+ * asset sources (US-412) or several component categories (US-401). */
 export function requireInputForLevel(
   level: CreativityLevel,
   toolName: string,
@@ -138,6 +132,14 @@ export function requireInputForLevel(
       throw new ToolError("creativity_denied");
     return;
   }
+  const components =
+    toolName === "components.list-components"
+      ? (value.categories as readonly ComponentCategory[])
+      : toolName === "editing.add-component"
+        ? [value.category as ComponentCategory]
+        : [];
+  if (components.some((component) => !levelAllowsComponent(level, component)))
+    throw new ToolError("creativity_denied");
   if (category !== "memory") return;
   const policy = policyOf(level);
   const refused = Object.entries(MEMORY_FIELDS).some(([field, category]) => {

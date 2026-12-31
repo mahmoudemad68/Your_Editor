@@ -6,7 +6,10 @@ import {
   previewFontIds,
   previewSources,
   sourceStartFrame,
+  mapTimeline,
+  type TimelineInput,
 } from "./index.js";
+import { previewTextFaces } from "./application/preview-text-faces.js";
 
 const id = (n: number) => `018fe277-6ec0-7000-8000-${String(n).padStart(12, "0")}`;
 type Clip = TimelineSnapshot["tracks"][number]["clips"][number];
@@ -192,4 +195,63 @@ test("a script that the chosen font does not support comes from a fallback font"
     titles: [],
   });
   assert.throws(() => previewCompositionProps(captioned("Hello"), []));
+});
+
+/** The timeline with one title component. */
+function withComponent(): TimelineSnapshot {
+  const value = timeline(),
+    video = value.tracks[0]!.clips[0]!;
+  value.tracks.push({
+    id: id(13),
+    timelineId: id(1),
+    kind: "graphics",
+    clips: [
+      {
+        ...{ ...video, id: id(23), trackId: id(13), kind: "graphics" },
+        ...{ sourceId: null, componentId: id(40) },
+      },
+    ],
+    transitions: [],
+  });
+  const props = { text: "Hello", color: "#ffffff", background: "#000000", fontSize: 40 };
+  value.componentsV1 = [{ id: id(40), name: "title", version: "1.0.0", props }];
+  return value;
+}
+
+test("US-401: a saved component is drawn from the registry, with its text in the title font", () => {
+  const value = withComponent();
+  const { plan } = previewCompositionProps(value);
+  assert.deepEqual(plan.components, [{ ...value.componentsV1![0]!, texts: ["Hello"], fonts: [] }]);
+  assert.deepEqual(previewFontIds(value), []);
+  value.fontRolesV1 = { titles: "cairo" };
+  assert.deepEqual(previewFontIds(value), ["cairo"]);
+  // A timeline without components has the plan that it had before.
+  assert.ok(!("components" in previewCompositionProps(timeline()).plan));
+});
+
+test("US-401: the preview uses the fonts of a component, in their order", () => {
+  const value = withComponent();
+  const input = {
+    compositionId: "TimelineV1",
+    props: { timeline: value, components: [] },
+  } as unknown as TimelineInput;
+  const fonts = [
+    { id: "montserrat", scripts: ["Latn"] },
+    { id: "cairo", scripts: ["Arab", "Latn"] },
+    { id: "inter", scripts: ["Latn"] },
+  ];
+  const own = (text: string) => {
+    // No built-in component asks for a font yet, so the plan gets the one of another manifest.
+    const plan = mapTimeline(input),
+      [component] = plan.components!;
+    plan.components = [{ ...component!, texts: [text], fonts: ["montserrat", "cairo"] }];
+    return previewTextFaces(input, plan, fonts).components!["title@1.0.0"];
+  };
+  const chosen = { name: "montserrat", unicodeRange: "U+0-10FFFF" };
+  assert.deepEqual(own("Hello"), [chosen]);
+  // The second font of the component comes before the general fallback fonts.
+  assert.deepEqual(own("Hi \u0628"), [
+    { name: "cairo", unicodeRange: "U+628,U+FB50-FDFF,U+FE70-FEFF" },
+    chosen,
+  ]);
 });

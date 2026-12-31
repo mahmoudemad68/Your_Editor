@@ -14,6 +14,7 @@ export {
   canonicalJson,
   jsonValue,
 } from "./validation.js";
+export type { InputProblem } from "./validation.js";
 export { PostgresToolAuditRepository, PostgresToolAuthority } from "./infrastructure/postgres.js";
 export { PostgresRemoteCallStore } from "./infrastructure/remote-store.js";
 export { IsolatedTool } from "./infrastructure/isolated-tool.js";
@@ -24,6 +25,7 @@ export * from "./reframe-tool.js";
 export * from "./audio-tools.js";
 export * from "./font-tools.js";
 export * from "./zoom-tool.js";
+export * from "./component-tools.js";
 export * from "./memory-store.js";
 export * from "./memory-tool.js";
 export * from "./memory-deviation.js";

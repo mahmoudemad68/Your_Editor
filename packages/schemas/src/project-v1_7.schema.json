@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://editagent.local/schemas/project-v1_7.schema.json",
+  "title": "Canonical project.json 1.7.0",
+  "description": "Adds components with their props (US-401). It may also hold everything of 1.6.0, zooms included. A document without a component keeps its earlier version.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "project", "timeline"],
+  "properties": {
+    "schemaVersion": {
+      "const": "1.7.0"
+    },
+    "project": {
+      "$ref": "https://editagent.local/schemas/project-v1_1.schema.json#/$defs/project"
+    },
+    "timeline": {
+      "$ref": "#/$defs/timeline"
+    }
+  },
+  "$defs": {
+    "timeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "projectId",
+        "createdAt",
+        "composition",
+        "sources",
+        "tracks",
+        "componentsV1"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/id"
+        },
+        "projectId": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/projectId"
+        },
+        "createdAt": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/createdAt"
+        },
+        "composition": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/composition"
+        },
+        "sources": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/sources"
+        },
+        "tracks": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/tracks"
+        },
+        "captionsV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/captionsV1"
+        },
+        "audioMixV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/audioMixV1"
+        },
+        "fontRolesV1": {
+          "$ref": "https://editagent.local/schemas/project-v1_6.schema.json#/$defs/timeline/properties/fontRolesV1"
+        },
+        "componentsV1": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "$ref": "https://editagent.local/schemas/component-instance-v1.schema.json"
+          }
+        }
+      }
+    }
+  }
+}

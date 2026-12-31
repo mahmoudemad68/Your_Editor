@@ -29,7 +29,14 @@ import {
   choosesLibraryMusic,
   requireReviewedTool,
 } from "./tool-surface.js";
-import { ToolError, contentHash, jsonValue, safeErrorCode, checkedId } from "./validation.js";
+import {
+  ToolError,
+  ToolInputError,
+  contentHash,
+  jsonValue,
+  safeErrorCode,
+  checkedId,
+} from "./validation.js";
 
 export interface ToolCall {
   readonly name: string;
@@ -391,6 +398,8 @@ export class ToolExecutor {
       if (code === "cancelled" || code === "timed_out") await this.audit.requestStop(id, code);
       if (run && !cleanupAttempted) cleanupStatus = await cleanupOwned(run);
       const sanitized = safeErrorCode(code);
+      // A tool can refuse a field for what it read after the admission, such as the timeline.
+      if (error instanceof ToolInputError) inputDiagnostics = error.message;
       const outcome =
         code === "cancelled"
           ? "cancelled"
@@ -409,9 +418,7 @@ export class ToolExecutor {
       throw new ToolError(
         durable,
         `Tool execution ${id}: ${durable}` +
-          (!admitted && durable === "invalid_input" && inputDiagnostics
-            ? `; ${inputDiagnostics}`
-            : ""),
+          (durable === "invalid_input" && inputDiagnostics ? `; ${inputDiagnostics}` : ""),
       );
     } finally {
       if (occupied) this.active--;

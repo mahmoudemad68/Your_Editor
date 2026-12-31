@@ -45,12 +45,33 @@ export type {
 export { hasHiddenText, hasVisibleText, withoutHiddenText } from "./kernel/hidden-text.js";
 export { MUSIC_LOOP_LIMITS } from "./kernel/music-loop.js";
 export type { MusicLoop } from "./kernel/music-loop.js";
-export { frameIndex, frameRate, microseconds, frameTime, snapToFrame } from "./kernel/time.js";
+export {
+  firstFrameFrom,
+  frameIndex,
+  frameRate,
+  microseconds,
+  frameTime,
+  snapToFrame,
+} from "./kernel/time.js";
 export type { FrameIndex, FrameRate, Microseconds } from "./kernel/time.js";
 
 export { AgentRun, CreativeMemory } from "./modules/agent/index.js";
 export * from "./modules/agent/lifecycle.js";
-export { Component } from "./modules/components/index.js";
+export {
+  Component,
+  COMPONENT_ASPECT_RATIOS,
+  COMPONENT_CATEGORIES,
+  COMPONENT_SOURCES,
+  COMPONENT_TRUST_LEVELS,
+  componentAspectRatio,
+} from "./modules/components/index.js";
+export type {
+  ComponentAspectRatio,
+  ComponentCategory,
+  ComponentManifestV1,
+  ComponentSource,
+  ComponentTrustLevel,
+} from "./modules/components/index.js";
 export { Critique } from "./modules/critic/index.js";
 export * from "./modules/editing/index.js";
 export * from "./project-document.js";

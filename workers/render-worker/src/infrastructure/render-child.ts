@@ -8,6 +8,7 @@ import { validateOutput } from "./probe-output.js";
 import {
   captionFrameBoundaries,
   mapTimeline,
+  plannedFaces,
   timelineCompositionProps,
 } from "@editagent/composition";
 import type { VerifiedAsset, VerifiedFont } from "../application/ports.js";
@@ -88,7 +89,7 @@ async function run(
   const server = await startBundleServer(bundle, work, [
     ...assets.flatMap((a) => (a.proxy ? [a, a.proxy] : [a])),
     ...(audioMix === null ? [] : [{ name: audioMix }]),
-    ...(textFaces ? [...textFaces.captions, ...textFaces.titles] : []),
+    ...(textFaces ? plannedFaces(textFaces) : []),
   ]);
   let browser: Awaited<ReturnType<typeof openBrowser>> | undefined;
   try {
