@@ -1,6 +1,11 @@
 import { createElement, type ComponentType, type CSSProperties, type ReactElement } from "react";
 import type { ComponentDefinition, PropsOf } from "./manifest.js";
-import { ComponentError, componentKey, type ComponentReference } from "./registry.js";
+import {
+  ComponentError,
+  ComponentRegistry,
+  componentKey,
+  type ComponentReference,
+} from "./registry.js";
 
 /** What a component gets to draw one frame. It has to draw the same picture for the same values, so
  * it uses `frame` and never a clock, an unseeded random number or a loaded resource. */
@@ -34,13 +39,16 @@ export const componentPlugin = <Definition extends ComponentDefinition>(
   component: ComponentImplementation<Definition>,
 ): ComponentPlugin => ({ definition, component: component as ComponentPlugin["component"] });
 
-/** Creates the element of a component by its name and version. The timeline mapping has checked the
- * props before. */
+/** Creates the element of a component by its name and version. It takes only what a registry takes,
+ * so an external or generated component is refused here too. The props were checked before. */
 export class ComponentFactory {
   private readonly components = new Map<string, ComponentPlugin["component"]>();
   constructor(plugins: readonly ComponentPlugin[]) {
-    for (const { definition, component } of plugins)
+    const registry = new ComponentRegistry();
+    for (const { definition, component } of plugins) {
+      registry.add(definition);
       this.components.set(componentKey(definition.manifest), component);
+    }
   }
   create(
     instance: ComponentReference & { readonly props: unknown },

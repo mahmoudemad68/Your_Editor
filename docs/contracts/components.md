@@ -134,7 +134,7 @@ Only `builtin` with `trusted` runs. It means that the code is in this repository
 - the manifest schema refuses `trusted` for them;
 - `ComponentRegistry.add` refuses everything but `builtin` and `trusted` with `untrusted_component`.
 
-So none of them can be listed, placed or rendered. A story that admits one has to add the sandbox and the approval first, and then change that rule.
+`ComponentFactory` adds its components to a registry of its own first, so the same rule holds where the React code is. None of them can be listed, placed or rendered. A story that admits one has to add the sandbox and the approval first, and then change that rule.
 
 ## On the timeline
 
