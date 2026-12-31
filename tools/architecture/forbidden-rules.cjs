@@ -160,10 +160,10 @@ const forbidden = [
     name: "composition-allow-list",
     severity: "error",
     comment:
-      "The shared Remotion composition runs in browsers and in the renderer. It may depend on domain only.",
+      "The shared Remotion composition runs in browsers and in the renderer. It may depend on domain and the components only.",
     from: { path: "^packages/composition/" },
     to: {
-      pathNot: "^(packages/composition/|packages/domain/|node_modules/)",
+      pathNot: "^(packages/composition/|packages/components/|packages/domain/|node_modules/)",
       dependencyTypesNot: ["core"],
     },
   },
@@ -173,6 +173,45 @@ const forbidden = [
     comment: "Composition code is bundled for the browser. Tests may use Node.js built-ins.",
     from: { path: "^packages/composition/src/", pathNot: "\\.test\\.ts$" },
     to: { dependencyTypes: ["core"] },
+  },
+  {
+    name: "components-allow-list",
+    severity: "error",
+    comment: "The components run in the renderer and in browsers. They may depend on domain only.",
+    from: { path: "^packages/components/" },
+    to: {
+      pathNot: "^(packages/components/|packages/domain/|node_modules/)",
+      dependencyTypesNot: ["core"],
+    },
+  },
+  {
+    name: "components-no-node-builtins",
+    severity: "error",
+    comment: "Component code is bundled for the browser. Tests may use Node.js built-ins.",
+    from: { path: "(^|/)packages/components/src/", pathNot: "\\.test\\.ts$" },
+    to: { dependencyTypes: ["core"] },
+  },
+  {
+    name: "component-plugins-use-the-sdk-only",
+    severity: "error",
+    comment:
+      "A component package imports its own folder, the authoring files of packages/components, react, remotion and zod.",
+    from: { path: "(^|/)packages/components/src/plugins/([^/]+)/" },
+    to: {
+      pathNot:
+        "(^|/)packages/components/src/(plugins/$2/|(manifest|props|factory)\\.ts$)|(^|/)node_modules/(react|remotion|zod)/",
+    },
+  },
+  {
+    name: "component-registry-without-react",
+    severity: "error",
+    comment: "Processes that only list and check components load no React and no Remotion.",
+    from: {
+      path: "(^|/)packages/components/src/((index|manifest|props|registry|discovered-manifests\\.generated)\\.ts$|plugins/[^/]+/manifest\\.ts$)",
+    },
+    to: {
+      path: "(^|/)node_modules/(react|remotion)/|\\.tsx$|(^|/)packages/components/src/(factory|react|discovered-components\\.generated)\\.ts$",
+    },
   },
   {
     name: "web-allow-list",
@@ -210,11 +249,11 @@ const forbidden = [
   {
     name: "agent-worker-allow-list",
     severity: "error",
-    comment: "Agent worker may depend on domain, schemas, tool-sdk, and shared.",
+    comment: "Agent worker may depend on domain, components, schemas, tool-sdk, and shared.",
     from: { path: "^workers/agent-worker/" },
     to: {
       pathNot:
-        "^(workers/agent-worker/|packages/agent-core/|packages/job-queue/|packages/domain/|packages/schemas/|packages/tool-sdk/|packages/shared/|node_modules/)",
+        "^(workers/agent-worker/|packages/agent-core/|packages/components/|packages/job-queue/|packages/domain/|packages/schemas/|packages/tool-sdk/|packages/shared/|node_modules/)",
       dependencyTypesNot: ["core"],
     },
   },
@@ -233,11 +272,12 @@ const forbidden = [
   {
     name: "render-worker-allow-list",
     severity: "error",
-    comment: "Render worker may depend on domain, composition, schemas, media-core, and shared.",
+    comment:
+      "Render worker may depend on domain, components, composition, schemas, media-core, and shared.",
     from: { path: "^workers/render-worker/" },
     to: {
       pathNot:
-        "^(workers/render-worker/|packages/domain/|packages/composition/|packages/schemas/|packages/media-core/|packages/shared/|node_modules/)",
+        "^(workers/render-worker/|packages/domain/|packages/components/|packages/composition/|packages/schemas/|packages/media-core/|packages/shared/|node_modules/)",
       dependencyTypesNot: ["core"],
     },
   },
