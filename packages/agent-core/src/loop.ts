@@ -875,6 +875,7 @@ export async function runControlledAgentLoop(
       } else if (
         step.tool === "editing.reframe-video" ||
         step.tool === "editing.add-caption" ||
+        step.tool === "editing.insert-broll" ||
         step.tool === "editing.select-music"
       ) {
         if (plan.schemaVersion !== "1.3.0" || !shortForm) throw new PlanningError("PLAN_INVALID");

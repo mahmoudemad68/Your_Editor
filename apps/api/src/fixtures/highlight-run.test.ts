@@ -102,13 +102,39 @@ const highlightSpeech = (asset: string, sourceSha256: string, hesitant: boolean)
     },
   };
 };
+/** One face in a wide shot, twice a second for the whole recording. */
+const highlightFaces = (sourceSha256: string, durationUs: string) => ({
+  status: "completed",
+  data: {
+    tracks: [
+      {
+        id: "speaker",
+        startUs: "0",
+        endUs: durationUs,
+        observations: Array.from({ length: Math.ceil(Number(durationUs) / 500_000) }, (_, i) => ({
+          atUs: String(i * 500_000),
+          boundingBox: { x: 0.4, y: 0.2, width: 0.12, height: 0.2 },
+          confidence: 0.9,
+        })),
+      },
+    ],
+  },
+  provenance: {
+    analyzer: "constructed-faces",
+    analyzerVersion: "1",
+    sourceSha256,
+    configurationSha256: "b".repeat(64),
+  },
+});
 /** A hesitant speaker also has measured silence, which the cleanup stage needs. `heard` adds the
- * regions of the speech detector, which the music stage needs. */
+ * regions of the speech detector, which the music stage needs, and `seen` the face detections that the
+ * B-roll stage needs. */
 export function highlightAnalysis(
   asset: string,
   sourceSha256: string,
   hesitant = false,
   heard = false,
+  seen = false,
 ) {
   const { segments, durationUs } = highlightTranscript(hesitant),
     absent = { status: "not_available" };
@@ -148,7 +174,7 @@ export function highlightAnalysis(
             }
           : absent,
       scenes: absent,
-      faces: absent,
+      faces: seen ? highlightFaces(sourceSha256, durationUs) : absent,
       objects: absent,
     },
   };

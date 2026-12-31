@@ -30,6 +30,10 @@ import {
   registerAudioTools,
   registerMusicSelectionTool,
   PostgresMusicLibrary,
+  PostgresAssetSearch,
+  registerBrollTool,
+  searchedBroll,
+  INSERT_BROLL_TOOL,
   SELECT_MUSIC_TOOL,
   PostgresCreativeMemoryStore,
   assertReviewedToolSurface,
@@ -37,9 +41,10 @@ import {
 } from "@editagent/tool-sdk";
 import { createServiceLogger, type JsonLogger } from "@editagent/shared";
 import type { JobQueue } from "@editagent/domain";
-import { waitForSchema } from "@editagent/job-queue";
+import { cancelJob, enqueueJob, waitForSchema } from "@editagent/job-queue";
 import type { Pool } from "pg";
 import { REQUIRED_SCHEMA } from "./infrastructure/required-schema.js";
+import { ledgerJobs } from "./render-port.js";
 
 export interface ControlledWorkerComposition {
   pool: Pool;
@@ -87,6 +92,21 @@ export async function consumeControlledWorker(
   const audio = new PostgresAudioEvidence(c.pool);
   registerAudioTools(registry, authority, audio);
   registerMusicSelectionTool(registry, authority, audio, new PostgresMusicLibrary(c.pool));
+  // The AI worker turns the words into vectors. Without it, a run gets no B-roll and says so.
+  const jobs = ledgerJobs(c.pool, c.queue);
+  registerBrollTool(
+    registry,
+    authority,
+    evidence,
+    searchedBroll(
+      new PostgresAssetSearch(c.pool, {
+        enqueue: (input) => enqueueJob(jobs, input),
+        cancel: async (id) => {
+          await cancelJob(jobs, id);
+        },
+      }),
+    ),
+  );
   // Registered, but no run kind pins it and no capability grants it: no stage chooses a font yet.
   registerFontTools(registry, authority);
   // No subject track is stored before US-207. A call that names one is refused.
@@ -117,8 +137,9 @@ export async function consumeControlledWorker(
     { name: "editing.remove-ranges", version: "1.0.0" },
     { name: "editing.reframe-video", version: "1.0.0" },
     { name: "editing.add-caption", version: "1.0.0" },
-    // Only a run whose creator asked for music has the grant.
+    // Only a run whose creator asked for music or for B-roll has their grant.
     SELECT_MUSIC_TOOL,
+    INSERT_BROLL_TOOL,
   ]);
   const revisions = contextSource([
     { name: "editing.remove-ranges", version: "1.0.0" },

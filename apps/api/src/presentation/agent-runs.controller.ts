@@ -69,6 +69,13 @@ class StartAgentRunDto {
       "US-414: adds background music of this mood to a short-form run. The run chooses a reviewed track of the licensed library, and keeps it below the speech. Without this field the video gets no music. Needs targetPlatform and targetDurationUs, or the answer is 400 with the code target_required. The text of a request never asks for music.",
   })
   targetMusicMood?: string;
+  @ApiProperty({
+    required: false,
+    type: Boolean,
+    description:
+      "US-413: true adds B-roll to a short-form run: licensed footage of the library on an overlay track, over what the speaker talks about. It never covers the first three seconds of the speech, nor a close-up. Without this field, or with false, the video gets no B-roll. Needs targetPlatform and targetDurationUs, or the answer is 400 with the code target_required. The text of a request never asks for B-roll.",
+  })
+  targetBroll?: boolean;
 }
 interface Request {
   headers: Record<string, string | string[] | undefined>;
@@ -174,7 +181,7 @@ export class AgentRunsController {
     status: 200,
     schema: agentExportOpenApiSchema as SchemaObject,
     description:
-      "Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style, mix-audio and select-music command receipts. See agent-runs.md.",
+      "Bounded audit page plus source hashes and versioned trim, split, remove-ranges, select-highlights, reframe-video, add-caption, update-caption-style, mix-audio, select-music and insert-broll command receipts. See agent-runs.md.",
   })
   export(
     @Param("projectId") project: string,

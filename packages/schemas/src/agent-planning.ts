@@ -139,8 +139,17 @@ export const ModelAuditV1Schema = z.strictObject({
    * this field, whose receipts are checked again on a restart. */
   budgetStop: z.enum(["TOKEN_BUDGET", "COST_BUDGET"]).optional(),
 });
-/** `music` is the bed that the creator asked for (US-414), and `audio` is the loudness of the platform. */
-const shortFormStage = z.enum(["highlights", "cleanup", "reframe", "captions", "music", "audio"]);
+/** `broll` and `music` are what the creator asked for (US-413, US-414), and `audio` is the loudness of
+ * the platform. */
+const shortFormStage = z.enum([
+  "highlights",
+  "cleanup",
+  "reframe",
+  "captions",
+  "broll",
+  "music",
+  "audio",
+]);
 export type ShortFormStage = z.infer<typeof shortFormStage>;
 /** Reasons that are known when the plan is built. */
 const plannedSkipReason = z.enum([
@@ -275,7 +284,7 @@ export const AgentRunV1_1Schema = AgentRunV1Schema.extend({
     renderJobId: id.nullable(),
     toolAttempts: count.max(64),
     /** Short-form runs only, once the plan is stored. */
-    skippedStages: z.array(SkippedStageSchema).max(6).optional(),
+    skippedStages: z.array(SkippedStageSchema).max(7).optional(),
     /** Present when the run refused its request. */
     refusal: RunProblemSchema.optional(),
     /** Revisions only, once the change is saved. */
@@ -394,6 +403,22 @@ const captionStyle = z.strictObject({
   preset: z.enum(["vertical", "square", "landscape"]),
   marginPermille: whole(0, 100),
 });
+const reframePath = z.strictObject({
+  schemaVersion: z.literal("1.0.0"),
+  aspect: reframeAspect,
+  source: z.strictObject({ width: sourceSide, height: sourceSide }).optional(),
+  segments: z
+    .array(
+      z.strictObject({
+        startUs: sourceTime,
+        endUs: sourceTime,
+        layout: z.enum(["track", "center", "blur"]),
+        keyframes: z.array(z.strictObject({ atUs: sourceTime, x: pixel, y: pixel })).max(2000),
+      }),
+    )
+    .min(1)
+    .max(2000),
+});
 /** US-308: one reframe command in the shape of edit-command-v4, and one timed caption command. The
  * caption is edit-command-v2 without its blocks: an export holds no transcript, so it names the
  * pinned analysis that the words come from and the hash of the blocks that a replay has to build. */
@@ -409,24 +434,7 @@ const shortFormCommands = [
           z.strictObject({
             clipId: id,
             effectId: id,
-            reframe: z.strictObject({
-              schemaVersion: z.literal("1.0.0"),
-              aspect: reframeAspect,
-              source: z.strictObject({ width: sourceSide, height: sourceSide }).optional(),
-              segments: z
-                .array(
-                  z.strictObject({
-                    startUs: sourceTime,
-                    endUs: sourceTime,
-                    layout: z.enum(["track", "center", "blur"]),
-                    keyframes: z
-                      .array(z.strictObject({ atUs: sourceTime, x: pixel, y: pixel }))
-                      .max(2000),
-                  }),
-                )
-                .min(1)
-                .max(2000),
-            }),
+            reframe: reframePath,
           }),
         )
         .min(1)
@@ -536,6 +544,57 @@ const musicCommands = [
     }),
   }),
 ] as const;
+/** US-413: B-roll in the shape of edit-command-v8. It names the footage by its ID alone. */
+const brollCommands = [
+  z.strictObject({
+    ...agentCommandBase,
+    schemaVersion: z.literal(8),
+    type: z.literal("AddBroll"),
+    payload: z.strictObject({
+      broll: z.strictObject({
+        schemaVersion: z.literal("1.0.0"),
+        trackId: id,
+        hookEndUs: microseconds,
+      }),
+      sources: z
+        .array(z.strictObject({ id, kind: z.enum(["video", "image"]), durationUs: microseconds }))
+        .min(1)
+        .max(8),
+      clips: z
+        .array(
+          z.strictObject({
+            clipId: id,
+            sourceId: id,
+            inPoint: microseconds,
+            outPoint: microseconds,
+            timelineStartUs: microseconds,
+            reframe: z.strictObject({ effectId: id, reframe: reframePath }).nullable(),
+            zoom: z
+              .strictObject({
+                effectId: id,
+                zoom: z.strictObject({
+                  schemaVersion: z.literal("1.0.0"),
+                  startUs: sourceTime,
+                  endUs: sourceTime,
+                  easeInUs: sourceTime,
+                  easeOutUs: sourceTime,
+                  easing: z.enum(["linear", "ease-in", "ease-out", "ease-in-out"]),
+                  intensity: z.number().min(1.01).max(3),
+                  window: z.strictObject({
+                    x: whole(0, 1_000_000),
+                    y: whole(0, 1_000_000),
+                    size: whole(1, 1_000_000),
+                  }),
+                }),
+              })
+              .nullable(),
+          }),
+        )
+        .min(1)
+        .max(8),
+    }),
+  }),
+] as const;
 const receiptV1 = AgentExportV1Schema.shape.replay.shape.commands.element;
 export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
   schemaVersion: z.literal("1.1.0"),
@@ -554,6 +613,7 @@ export const AgentExportV1_1Schema = AgentExportV1Schema.extend({
                 ...shortFormCommands,
                 ...revisionCommands,
                 ...musicCommands,
+                ...brollCommands,
               ]),
             )
             .min(1)
@@ -723,7 +783,7 @@ const shortFormStep = <S extends ShortFormStage, T extends string>(stage: S, too
   z.strictObject({ id: z.literal(stage), tool: z.literal(tool), version: z.literal("1.0.0") });
 /** US-308. Trusted code builds this plan from the checked reading and the chosen preset, so the
  * steps carry no arguments. Every stage is either a step or listed in `skipped` with a reason, except
- * `music`: a run whose creator asked for none does not mention it.
+ * `broll` and `music`: a run whose creator asked for none does not mention them.
  * Version 1.2.0 is the range removal plan of a timed run (US-309). */
 export const EditPlanV1_3Schema = z.strictObject({
   schemaVersion: z.literal("1.3.0"),
@@ -747,6 +807,7 @@ export const EditPlanV1_3Schema = z.strictObject({
         shortFormStep("cleanup", "editing.remove-ranges"),
         shortFormStep("reframe", "editing.reframe-video"),
         shortFormStep("captions", "editing.add-caption"),
+        shortFormStep("broll", "editing.insert-broll"),
         shortFormStep("music", "editing.select-music"),
       ]),
     )
@@ -759,7 +820,7 @@ export const EditPlanV1_3Schema = z.strictObject({
         reason: plannedSkipReason,
       }),
     )
-    .max(6),
+    .max(7),
   /** US-409. Only when the model was warned that its first reading leaves the remembered style. The
    * calls are ordinals of the ledger. `rejected` says why the second reading was left out, and it is
    * null when the plan follows from that one. */
@@ -920,7 +981,7 @@ export const musicMoods = [
 export type RunMusicMood = (typeof musicMoods)[number];
 /** The platform and the length that the creator set in fields of the run request. Whole seconds in the
  * integer microseconds of ADR-008, up to the hour that a reading can name. Without a mood the video
- * gets no music. */
+ * gets no music, and without `broll` no B-roll. `false` is not a value, so one request has one form. */
 export const RunTargetSchema = z.strictObject({
   platform: platformPresetId,
   durationUs: z
@@ -928,13 +989,15 @@ export const RunTargetSchema = z.strictObject({
     .regex(/^[1-9][0-9]{0,3}000000$/)
     .refine((us) => Number(us) <= 3_600_000_000),
   musicMood: z.enum(musicMoods).optional(),
+  broll: z.literal(true).optional(),
 });
 export type RunTarget = z.infer<typeof RunTargetSchema>;
 /** US-308. The style comes from the creator's request. The platform and the length come from `target`
  * alone, which only the admission of the run adds. It is optional here because a stored configuration
  * can lack it. The loop refuses such a run with `target_required`.
  * `timed_captions` is separate from the `captions` of 1.0.0, which grants nothing.
- * `music` comes with the mood of the target and from nowhere else (US-414).
+ * `music` comes with the mood of the target and from nowhere else (US-414), and `broll` with its field
+ * (US-413).
  * `creative_memory` lets the run record its style for later runs (US-409). Reading needs no grant. */
 export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
   schemaVersion: z.literal("1.3.0"),
@@ -947,11 +1010,12 @@ export const LoopConfigurationV1_3Schema = LoopConfigurationV1Schema.extend({
         "timed_captions",
         "creative_memory",
         "music",
+        "broll",
         "render",
       ]),
     )
     .min(1)
-    .max(7)
+    .max(8)
     .refine((c) => c.includes("highlights") && c.includes("reframe")),
   analysisRequirement: z.literal("transcript"),
   shortForm: z.strictObject({ audience: z.string().max(256), target: RunTargetSchema.optional() }),

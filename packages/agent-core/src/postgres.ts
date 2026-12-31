@@ -451,7 +451,7 @@ export class PostgresAgentRuns implements AgentApi {
     if (typeof correlationId !== "string" || correlationId.length > 128)
       throw new AgentError("invalid_input");
     // Only for a timeline: there is nothing else to finish. An incomplete target has its own answer below.
-    const targetFields = ["targetDurationUs", "targetMusicMood", "targetPlatform"],
+    const targetFields = ["targetBroll", "targetDurationUs", "targetMusicMood", "targetPlatform"],
       others = Object.keys(body)
         .filter((key) => !targetFields.includes(key))
         .sort()
@@ -544,8 +544,8 @@ export class PostgresAgentRuns implements AgentApi {
       }
       const row = (
         await db.query<Row>(
-          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,trace_parent,target_platform,target_duration_us,target_music_mood)
-    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9,$11,$12,$13,$14) RETURNING *`,
+          `INSERT INTO agent_runs(id,project_id,actor_id,admission_key,source_timeline_id,source_sha256,source_snapshot,correlation_id,request_correlation_sha256,created_at_ms,updated_at_ms,deadline_at_ms,trace_parent,target_platform,target_duration_us,target_music_mood,target_broll)
+    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$10,${clockSql},${clockSql},${clockSql}+$9,$11,$12,$13,$14,$15) RETURNING *`,
           [
             newAgentId(),
             project,
@@ -561,6 +561,7 @@ export class PostgresAgentRuns implements AgentApi {
             target?.platform ?? null,
             target?.durationUs ?? null,
             target?.musicMood ?? null,
+            target?.broll ?? null,
           ],
         )
       ).rows[0]!;
@@ -1269,7 +1270,7 @@ export class PostgresAgentRuns implements AgentApi {
     input: unknown,
   ): Promise<StepIntent | null> {
     if (
-      !/^editing\.((trim-video|split-video|remove-ranges|select-highlights|reframe-video|add-caption|update-caption-style|select-music)@1|mix-audio@2)\.0\.0$/.test(
+      !/^editing\.((trim-video|split-video|remove-ranges|select-highlights|reframe-video|add-caption|update-caption-style|select-music|insert-broll)@1|mix-audio@2)\.0\.0$/.test(
         `${name}@${version}`,
       )
     )
