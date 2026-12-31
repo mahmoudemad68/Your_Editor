@@ -2,3 +2,4 @@
 export const componentsModule = "components" as const;
 
 export { Component } from "./component.js";
+export * from "./component-manifest.js";

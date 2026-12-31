@@ -4,6 +4,7 @@ import { microseconds } from "../../kernel/time.js";
 import {
   Caption,
   Clip,
+  ComponentInstance,
   Timeline,
   newestVersion,
   requireVersion,
@@ -31,6 +32,7 @@ import {
 } from "./reframe.js";
 import { fontRole, restoreFontRoles, roleFontId, type FontRole } from "./font-roles.js";
 import { restoreZoom, zoomOverlaps, type ZoomV1 } from "./zoom.js";
+import { restoreComponentInstance, type ComponentInstanceV1 } from "./component-instance.js";
 import {
   MAX_RANGE_REMOVALS,
   RANGE_REMOVAL_SOURCES,
@@ -38,7 +40,7 @@ import {
 } from "./range-removal.js";
 import { AUDIO_MIX_LIMITS, restoreAudioMix, type AudioMixV1, type MusicClip } from "./audio-mix.js";
 
-type CommandVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+type CommandVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
 interface Base {
   readonly schemaVersion: CommandVersion;
   readonly id: string;
@@ -84,6 +86,17 @@ export type EditCommand = Base &
         /** Adds one zoom to a picture clip. The clip keeps its other zooms and its crop path. */
         readonly type: "AddZoom";
         readonly payload: { clipId: string; effectId: string; zoom: ZoomV1 };
+      }
+    | {
+        /** Shows a component on a graphics track, which it creates on top when it does not exist. */
+        readonly type: "AddComponent";
+        readonly payload: {
+          component: ComponentInstanceV1;
+          clipId: string;
+          trackId: string;
+          startUs: string;
+          endUs: string;
+        };
       }
     | {
         /** Selects the output ratio and replaces the crop path of every picture clip. */
@@ -222,6 +235,7 @@ const requestedRemovals = (value: unknown): RequestedRemoval[] => {
   return requested;
 };
 function commandVersion(type: unknown): CommandVersion {
+  if (type === "AddComponent") return 8;
   if (type === "AddZoom") return 7;
   if (type === "SetFontRole") return 6;
   if (type === "AddMusic" || type === "SetAudioMix") return 5;
@@ -238,6 +252,7 @@ const commandDocuments: Readonly<Record<CommandVersion, TimelineDocumentVersion>
   5: "1.4.0",
   6: "1.5.0",
   7: "1.6.0",
+  8: "1.7.0",
 };
 const commandDocument = (command: EditCommand) => commandDocuments[command.schemaVersion];
 export function parseCommand(value: unknown): EditCommand {
@@ -300,6 +315,24 @@ export function parseCommand(value: unknown): EditCommand {
         ...base,
         type: d.type,
         payload: { clipId: id(p.clipId), effectId: id(p.effectId), zoom: restoreZoom(p.zoom) },
+      };
+      break;
+    }
+    case "AddComponent": {
+      const p = object(d.payload, ["component", "clipId", "trackId", "startUs", "endUs"]),
+        startUs = time(p.startUs),
+        endUs = time(p.endUs);
+      range(startUs, endUs);
+      command = {
+        ...base,
+        type: d.type,
+        payload: {
+          component: restoreComponentInstance(p.component),
+          clipId: id(p.clipId),
+          trackId: id(p.trackId),
+          startUs,
+          endUs,
+        },
       };
       break;
     }
@@ -504,6 +537,8 @@ export const SetFontRole = (id: string, timeline: string, payload: Payload<"SetF
   make("SetFontRole", id, timeline, payload);
 export const AddZoom = (id: string, timeline: string, payload: Payload<"AddZoom">) =>
   make("AddZoom", id, timeline, payload);
+export const AddComponent = (id: string, timeline: string, payload: Payload<"AddComponent">) =>
+  make("AddComponent", id, timeline, payload);
 
 function locate(snapshot: TimelineSnapshot, clipId: string) {
   for (const track of snapshot.tracks) {
@@ -669,6 +704,22 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
       clip.effects.push({ id: effectId, clipId, kind: "zoom", value: zoom });
       break;
     }
+    case "AddComponent": {
+      const { component, clipId, trackId, startUs, endUs } = command.payload;
+      if (BigInt(endUs) > BigInt(s.composition.durationUs))
+        throw new DomainError("A component cannot outlast the composition.");
+      let track = s.tracks.find((t) => t.id === trackId);
+      if (!track) {
+        track = { id: trackId, timelineId: s.id, kind: "graphics", clips: [], transitions: [] };
+        s.tracks.push(track);
+      }
+      if (track.kind !== "graphics") throw new DomainError("Components need a graphics track.");
+      track.clips.push(
+        new ComponentInstance(clipId, trackId, component.id, startUs, endUs).toSnapshot(),
+      );
+      s.componentsV1 = [...(s.componentsV1 ?? []), component];
+      break;
+    }
     case "ReframeTimeline": {
       const { aspect, clips } = command.payload,
         paths = new Map(clips.map((c) => [c.clipId, c]));
@@ -800,6 +851,9 @@ export function applyCommand(timeline: Timeline, value: unknown): AppliedEdit {
     track.clips = track.clips.map((c) =>
       c.effects.every(shown(c)) ? c : { ...c, effects: c.effects.filter(shown(c)) },
     );
+  // A cut can take the last clip of a component out.
+  const kept = new Set(s.tracks.flatMap((track) => track.clips.map((c) => c.componentId)));
+  if (s.componentsV1) s.componentsV1 = s.componentsV1.filter((c) => kept.has(c.id));
   // Construct everything before returning or updating a bus: failures cannot publish partial state.
   const result = Timeline.restore(s);
   return Object.freeze({
