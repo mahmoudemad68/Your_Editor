@@ -139,6 +139,16 @@ export function freeze<T>(v: T): T {
   }
   return v;
 }
+const ajvOptions = {
+  strict: true,
+  allErrors: true,
+  coerceTypes: false,
+  useDefaults: false,
+  removeAdditional: false,
+} as const;
+/** Checks schemas and never holds one. The first check compiles the 2020-12 meta-schema, which takes
+ * several times as long as compiling the schema of a tool, so every check shares it. */
+const metaSchema = new Ajv2020(ajvOptions);
 /** Intentionally small offline 2020-12 subset, identical schema exported to the LLM. */
 export function compileSchema(schema: JsonSchema): ValidateFunction {
   const safe = jsonValue(schema) as Record<string, unknown>;
@@ -247,15 +257,10 @@ export function compileSchema(schema: JsonSchema): ValidateFunction {
         throw new ToolError("invalid_schema", "Inverted bounds");
   };
   visit(safe, 0);
-  const ajv = new Ajv2020({
-    strict: true,
-    allErrors: true,
-    coerceTypes: false,
-    useDefaults: false,
-    removeAdditional: false,
-  });
-  if (!ajv.validateSchema(safe)) throw new ToolError("invalid_schema", "Invalid JSON Schema");
-  return ajv.compile(safe);
+  if (!metaSchema.validateSchema(safe))
+    throw new ToolError("invalid_schema", "Invalid JSON Schema");
+  // An instance of its own, so no schema is kept or can refer to another one. It was just checked.
+  return new Ajv2020({ ...ajvOptions, validateSchema: false }).compile(safe);
 }
 export function validate(validator: ValidateFunction, value: unknown, phase: string): unknown {
   const safe = jsonValue(value);
